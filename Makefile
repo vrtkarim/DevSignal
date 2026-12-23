@@ -33,7 +33,11 @@ read:
 
 data:
 	$(COMPOSE) exec -T postgres psql -X -P pager=off -U devsignal -d devsignal \
-		-v ON_ERROR_STOP=1 -c 'SELECT topic, window_start, events, sources FROM activity ORDER BY window_start DESC, events DESC LIMIT 30;'
+		-v ON_ERROR_STOP=1 -c "SELECT topic, window_start, events, sources, \
+		(feature->'by_source'->>'pypi')::integer AS pypi, \
+		(feature->'by_source'->>'hacker_news')::integer AS hacker_news, \
+		(feature->'by_source'->>'stackoverflow')::integer AS stackoverflow \
+		FROM activity ORDER BY window_start DESC, events DESC LIMIT 30;"
 
 archive:
 	$(COMPOSE) exec -T java-spark ls /data/lake
