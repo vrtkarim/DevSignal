@@ -1,0 +1,99 @@
+name: devsignal
+
+services:
+  kafka:
+    image: apache/kafka:4.1.1
+    ports: ["127.0.0.1:29092:9092"]
+    environment:
+      CLUSTER_ID: y7zG1C_bRgqZDU9Bq-G6GA
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://127.0.0.1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:19092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-init:
+    image: apache/kafka:4.1.1
+    profiles: [tools]
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in data.raw data.cleaned data.features events.detected agents.requests agents.results decisions; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 \
+            --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
+        done
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  collector:
+    build: ./ingestion
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      PYPI_POLL_SECONDS: ${PYPI_POLL_SECONDS:-60}
+      HN_POLL_SECONDS: ${HN_POLL_SECONDS:-60}
+      STACKOVERFLOW_POLL_SECONDS: ${STACKOVERFLOW_POLL_SECONDS:-600}
+    volumes:
+      - collector-data:/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: devsignal
+      POSTGRES_USER: devsignal
+      POSTGRES_PASSWORD: devsignal-local
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U devsignal -d devsignal"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  java-spark:
+    image: devsignal-spark:local
+    build: ./spark
+    command: ["--class", "devsignal.Normalize", "/app/normalize.jar"]
+    volumes:
+      - spark-data:/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  pyspark:
+    image: devsignal-spark:local
+    command: ["/app/analytics.py"]
+    environment:
+      ALERT_MIN_EVENTS: ${ALERT_MIN_EVENTS:-8}
+    volumes:
+      - spark-data:/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+volumes:
+  kafka-data:
+  collector-data:
+  postgres-data:
+  spark-data:
