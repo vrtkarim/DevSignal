@@ -1,8 +1,12 @@
-FROM python:3.12-slim
+ARG MAVEN_IMAGE=maven:3.9.11-eclipse-temurin-17
+FROM ${MAVEN_IMAGE} AS build
+WORKDIR /build
+COPY pom.xml .
+COPY src ./src
+RUN mvn -B -ntp verify
+
+FROM apache/kafka:4.1.1
+USER root
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-RUN pip install --no-cache-dir --only-binary=:all: httpx==0.28.1 confluent-kafka==2.12.2 \
-    && install -d -o 10001 -g 10001 /data
-COPY *.py .
-USER 10001:10001
-CMD ["python", "collector.py"]
+COPY --from=build /build/target/collector.jar .
+ENTRYPOINT ["java", "-jar", "/app/collector.jar"]

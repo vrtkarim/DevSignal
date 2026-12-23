@@ -2,7 +2,7 @@ COMPOSE ?= docker compose
 TOPIC ?= data.cleaned
 export TOPIC
 
-.PHONY: check build up ps logs read data archive test down
+.PHONY: check build up ps logs read data collect-host archive test down collector-image spark-image
 
 check:
 	$(COMPOSE) --profile tools config --quiet
@@ -10,10 +10,16 @@ check:
 build: check
 	$(COMPOSE) build collector java-spark
 
-up: build
+collector-image:
+	@docker image inspect devsignal-collector:java >/dev/null 2>&1 || $(COMPOSE) build collector
+
+spark-image:
+	@docker image inspect devsignal-spark:local >/dev/null 2>&1 || $(COMPOSE) build java-spark
+
+up: check collector-image spark-image
 	$(COMPOSE) up -d --wait kafka postgres
 	$(COMPOSE) run --rm --no-deps kafka-init
-	$(COMPOSE) up -d --no-deps collector java-spark pyspark
+	$(COMPOSE) up -d --no-deps --no-build --pull never collector java-spark pyspark
 
 ps:
 	$(COMPOSE) ps -a
@@ -33,7 +39,15 @@ archive:
 	$(COMPOSE) exec -T java-spark ls /data/lake
 
 test:
-	$(COMPOSE) run --rm --build --no-deps collector python -m unittest -v test_sources
+	$(COMPOSE) build collector
+
+collect-host:
+	@mkdir -p output
+	@set -eu; dir=$$(mktemp -d output/collector.XXXXXX); \
+		trap 'rm -f "$$dir/collector.jar" "$$dir/snapshot.json"; rmdir "$$dir"' EXIT; \
+		$(COMPOSE) cp collector:/app/collector.jar "$$dir/collector.jar"; \
+		java.exe -jar "$$dir/collector.jar" --snapshot > "$$dir/snapshot.json"; \
+		$(COMPOSE) exec -T collector java -jar /app/collector.jar --enqueue < "$$dir/snapshot.json"
 
 down:
 	$(COMPOSE) down
