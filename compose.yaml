@@ -148,6 +148,8 @@ services:
     image: devsignal-agents:local
     entrypoint: ["python", "/app/metrics.py"]
     environment: *agent-environment
+    volumes:
+      - ./output/evaluation:/evaluation:ro
     depends_on:
       postgres:
         condition: service_healthy

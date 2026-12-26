@@ -29,12 +29,14 @@ agents-image:
 	@docker image inspect devsignal-agents:local >/dev/null 2>&1 || $(COMPOSE) build observer
 
 up: check collector-image spark-image agents-image
+	@mkdir -p output/evaluation
 	$(COMPOSE) up -d --wait kafka postgres
 	$(COMPOSE) run --rm --no-deps kafka-init
 	$(COMPOSE) up -d --no-deps --no-build --pull never collector java-spark pyspark $(WORKERS)
 	$(COMPOSE) up -d $(MONITORING)
 
 monitoring: check agents-image
+	@mkdir -p output/evaluation
 	$(COMPOSE) up -d $(MONITORING)
 
 monitoring-check:

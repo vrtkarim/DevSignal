@@ -1,6 +1,9 @@
 """Read-only aggregate metrics. Scrapes never contain event IDs, titles or URLs."""
+import json
 import logging
 import os
+from datetime import datetime
+from pathlib import Path
 from threading import Event
 
 import psycopg
@@ -78,6 +81,36 @@ def database_metrics(db):
         yield outcomes
 
 
+def evaluation_metrics(path):
+    """Optional offline repository benchmark. Never mix it with live alerts."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["status"] != "ready":
+            return
+        repository = data["dataset"]["repository"]
+        samples = [
+            ("events", "Issue and pull request count", data["events"]),
+            ("holdout_hours", "Hours in the chronological holdout", data["holdout_hours"]),
+            ("holdout_end_seconds", "UTC end of the holdout", datetime.fromisoformat(data["holdout_end"]).timestamp()),
+        ]
+        errors = []
+        for score in ("mae", "rmse"):
+            metric = GaugeMetricFamily("devsignal_backtest_" + score, "Offline hourly count error",
+                                       labels=["repository", "estimator"])
+            for model in ("model", "baseline"):
+                metric.add_metric([repository, model], float(data[model + "_" + score]))
+            errors.append(metric)
+        for key, help_text, value in samples:
+            metric = GaugeMetricFamily("devsignal_backtest_" + key, help_text, labels=["repository"])
+            metric.add_metric([repository], float(value))
+            yield metric
+        yield from errors
+    except FileNotFoundError:
+        return
+    except (OSError, KeyError, TypeError, ValueError):
+        logging.warning("Could not read the optional repository evaluation", exc_info=True)
+
+
 class PipelineCollector:
     def collect(self):
         try:
@@ -89,6 +122,7 @@ class PipelineCollector:
             samples = None
         yield GaugeMetricFamily("devsignal_metrics_db_up", "Successful aggregate query", value=int(samples is not None))
         yield from samples or []
+        yield from evaluation_metrics(Path("/evaluation/github.json"))
 
 
 if __name__ == "__main__":
