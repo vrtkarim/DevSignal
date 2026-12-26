@@ -124,7 +124,7 @@ archive:
 
 test: build
 	python3 -m unittest discover -s tools -p 'test_*.py'
-	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/agents:/app:ro" --entrypoint python observer -m unittest -v test_agents test_evaluation
+	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/agents:/app:ro" --entrypoint python observer -m unittest discover -v
 	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/spark:/checks:ro" pyspark /checks/test_analytics.py
 
 history:

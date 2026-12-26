@@ -208,6 +208,19 @@ class SourcesTest {
     }
 
     @Test
+    void metricsKeepBoundedLabelsAndCountFailedRequests() {
+        var counters = CollectorMetrics.feed("github");
+        long before = counters.httpErrors.sum();
+        CollectorMetrics.requestFailed("api.github.com");
+        CollectorMetrics.requestFailed("unknown-provider.test");
+        String metrics = CollectorMetrics.render(7);
+        assertTrue(metrics.contains("devsignal_outbox_pending 7\n"));
+        assertTrue(metrics.contains("devsignal_http_errors_total{source=\"github\"} " + (before + 1) + "\n"));
+        assertTrue(metrics.contains("devsignal_http_errors_total{source=\"other\"} "));
+        assertTrue(!metrics.contains("unknown-provider.test"));
+    }
+
+    @Test
     void keepsPendingEventsAndDeduplicatesAcrossRestarts(@TempDir Path directory) throws Exception {
         var path = directory.resolve("observations.sqlite").toString();
         var event = new Event("github:101", "github", "rust", "2026-12-22T16:00:00Z",
@@ -215,6 +228,7 @@ class SourcesTest {
                 List.of("rust"), json.createObjectNode());
         try (var outbox = new Outbox(path, json)) {
             assertEquals(1, outbox.enqueue(List.of(event, event)));
+            assertEquals(1, outbox.pendingCount());
         }
         try (var outbox = new Outbox(path, json)) {
             assertTrue(outbox.known(event.id()));
@@ -224,6 +238,7 @@ class SourcesTest {
             outbox.delivered(event.id());
             assertEquals(0, outbox.enqueue(List.of(event)));
             assertTrue(outbox.pending().isEmpty());
+            assertEquals(0, outbox.pendingCount());
         }
     }
 
