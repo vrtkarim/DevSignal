@@ -50,7 +50,7 @@ def main():
         try:
             ready()
             break
-        except (URLError, TimeoutError, RuntimeError) as error:
+        except (URLError, ConnectionError, TimeoutError, RuntimeError) as error:
             if monotonic() >= end:
                 raise SystemExit(str(error))
             print(error, file=sys.stderr)
