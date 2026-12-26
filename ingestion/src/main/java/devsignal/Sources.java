@@ -198,8 +198,15 @@ final class Sources {
     static byte[] get(HttpClient http, String url, String accept) throws IOException, InterruptedException {
         var uri = URI.create(url);
         var request = request(uri).header("Accept", accept).header("Accept-Encoding", "gzip").build();
-        var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException e) {
+            CollectorMetrics.requestFailed(uri.getHost());
+            throw e;
+        }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            CollectorMetrics.requestFailed(uri.getHost());
             throw new HttpError(response.statusCode(), uri.getHost(),
                     retryAfter(response.headers().firstValue("Retry-After").orElse("")));
         }

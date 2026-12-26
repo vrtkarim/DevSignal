@@ -119,6 +119,7 @@ public final class Collector {
         }, "collector-shutdown");
         Runtime.getRuntime().addShutdownHook(hook);
         try (var outbox = new Outbox(DATABASE, JSON);
+             var metrics = new CollectorMetrics(outbox, feeds.stream().map(Feed::name).toList());
              var producer = new KafkaProducer<>(config, new StringSerializer(), new StringSerializer())) {
             try {
                 for (var feed : feeds) {
@@ -141,17 +142,23 @@ public final class Collector {
     private static void schedulePoll(ScheduledExecutorService scheduler, Outbox outbox, Feed feed, long delay) {
         scheduler.schedule(() -> {
             long next = feed.interval();
+            var counters = CollectorMetrics.feed(feed.name());
+            counters.polls.increment();
+            counters.lastPoll = System.currentTimeMillis() / 1000;
             try {
                 var result = feed.source().fetch(outbox::known);
                 int queued = outbox.enqueue(result.events());
+                counters.queued.add(queued);
                 LOG.info(feed.name() + " queued " + queued + " events");
                 next = Math.max(next, result.backoff());
             } catch (Sources.HttpError e) {
+                counters.failures.increment();
                 LOG.warning(feed.name() + " failed: " + e.getMessage());
                 next = Math.max(next, e.retryAfter);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (IOException | SQLException | RuntimeException e) {
+                counters.failures.increment();
                 LOG.log(Level.WARNING, feed.name() + " failed", e);
             }
             if (!scheduler.isShutdown()) {
@@ -165,10 +172,12 @@ public final class Collector {
             for (var event : outbox.pending()) {
                 producer.send(new ProducerRecord<>("data.raw", event.topic(), event.body())).get();
                 outbox.delivered(event.id());
+                CollectorMetrics.delivered.increment();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | SQLException | KafkaException e) {
+            CollectorMetrics.deliveryErrors.increment();
             LOG.log(Level.WARNING, "Kafka delivery will retry from the outbox", e);
         }
     }

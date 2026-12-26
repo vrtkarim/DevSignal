@@ -51,6 +51,7 @@ final class GitHub {
             try {
                 var response = fetchIssues(repository.name());
                 int status = response.statusCode();
+                if (status != 200) CollectorMetrics.requestFailed("api.github.com");
                 long backoff = backoff(response);
                 if (status == 200) {
                     var items = json.readTree(Sources.body(response));
@@ -91,6 +92,7 @@ final class GitHub {
                     return new Sources.Poll(events, backoff);
                 }
             } catch (IOException e) {
+                CollectorMetrics.requestFailed("api.github.com");
                 LOG.warning("GitHub " + repository.name() + " failed: " + e.getMessage());
             }
         }

@@ -43,6 +43,7 @@ services:
     build: ./ingestion
     restart: on-failure:3
     environment:
+      METRICS_PORT: "9101"
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       GITHUB_POLL_SECONDS: ${GITHUB_POLL_SECONDS:-60}
       GITHUB_REPOSITORIES: ${GITHUB_REPOSITORIES:-}
@@ -103,6 +104,7 @@ services:
     build: ./agents
     command: ["observer"]
     environment: &agent-environment
+      METRICS_PORT: "9101"
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
       POSTGRES_DSN: postgresql://devsignal:devsignal-local@postgres:5432/devsignal
     depends_on: &agent-dependencies

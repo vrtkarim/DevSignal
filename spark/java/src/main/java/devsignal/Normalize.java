@@ -23,7 +23,8 @@ public final class Normalize {
                 .appName("DevSignal Java normalization")
                 .config("spark.sql.session.timeZone", "UTC")
                 .config("spark.sql.shuffle.partitions", "4")
-                .config("spark.ui.enabled", "false")
+                .config("spark.ui.enabled", "true")
+                .config("spark.ui.prometheus.enabled", "true")
                 .getOrCreate();
         spark.sparkContext().setLogLevel("WARN");
 

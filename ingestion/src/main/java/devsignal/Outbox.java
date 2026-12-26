@@ -63,6 +63,14 @@ final class Outbox implements AutoCloseable {
         }
     }
 
+    synchronized long pendingCount() throws SQLException {
+        try (var statement = db.createStatement();
+             var rows = statement.executeQuery("SELECT count(*) FROM outbox WHERE delivered = 0")) {
+            rows.next();
+            return rows.getLong(1);
+        }
+    }
+
     synchronized List<Pending> pending() throws SQLException {
         var events = new ArrayList<Pending>();
         try (var query = db.prepareStatement("""

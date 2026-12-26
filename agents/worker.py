@@ -11,11 +11,21 @@ import pyarrow.dataset as parquet
 from confluent_kafka import Consumer, KafkaException, Producer
 from psycopg import sql
 from psycopg.types.json import Jsonb
+from prometheus_client import Counter, Histogram, start_http_server
 
 from review import critique, decide, publication_mix, repository_mix
 
 LOG = logging.getLogger("devsignal.agents")
 ARCHIVE = Path("/data/lake/cleaned")
+HANDLERS = Counter("devsignal_agent_messages", "Messages handled by this worker", ["outcome"])
+LATENCY = Histogram("devsignal_agent_duration_seconds", "Wall time per attempted handler",
+                    buckets=(.01, .05, .1, .5, 1, 2, 5, 10, 30, 60))
+TOOLS = Counter("devsignal_tool_calls", "Tools invoked, including retries", ["tool"])
+
+
+def call_tool(function, *args):
+    TOOLS.labels(function.__name__).inc()
+    return function(*args)
 
 
 def initialize(db):
@@ -183,9 +193,9 @@ def investigate(db, producer, message):
         request, result = row
         if result is None:
             alert = request["detected_event"]
-            activity = recent_activity(db, alert)
+            activity = call_tool(recent_activity, db, alert)
             references = {ref["event_id"]: ref for ref in alert.get("evidence", [])}
-            records = supporting_records(alert, references)
+            records = call_tool(supporting_records, alert, references)
             result = {
                 "event_id": event_id,
                 "topic": alert["topic"],
@@ -218,13 +228,13 @@ def analyze(db, producer, message):
             issued_at = datetime.now(timezone.utc)
             alert = evidence["detected_event"]
             kinds = alert.get("by_kind", {})
-            tools = {"forecast": forecast_activity(db, evidence["topic"], issued_at)}
+            tools = {"forecast": call_tool(forecast_activity, db, evidence["topic"], issued_at)}
             if "detection" in alert:
                 tools["activity_baseline"] = alert["detection"]
             if any(kinds.get(kind) for kind in ("release", "model", "dataset")):
-                tools["publication_mix"] = publication_mix(alert)
+                tools["publication_mix"] = call_tool(publication_mix, alert)
             if kinds.get("pull_request") or kinds.get("issue"):
-                tools["repository_mix"] = repository_mix(alert)
+                tools["repository_mix"] = call_tool(repository_mix, alert)
             analysis = {
                 "event_id": event_id,
                 "topic": evidence["topic"],
@@ -260,6 +270,10 @@ def review(db, producer, message):
 
 
 def run(role):
+    for status in ("handled", "invalid", "failed"):
+        HANDLERS.labels(status)
+    if os.getenv("METRICS_PORT"):
+        start_http_server(int(os.environ["METRICS_PORT"]))
     broker = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
     consumer = Consumer({
         "bootstrap.servers": broker,
@@ -293,11 +307,14 @@ def run(role):
                 try:
                     body = decode(message, role)
                 except ValueError as error:
+                    HANDLERS.labels("invalid").inc()
                     LOG.warning("Skipping invalid %s record at %s:%s: %s",
                                 topic, message.partition(), message.offset(), error)
                 else:
                     if body is not None:
-                        handle(db, producer, body)
+                        with LATENCY.time(), HANDLERS.labels("failed").count_exceptions():
+                            handle(db, producer, body)
+                        HANDLERS.labels("handled").inc()
                 consumer.commit(message=message, asynchronous=False)
     except KeyboardInterrupt:
         LOG.info("Stopping %s", role)

@@ -243,7 +243,8 @@ def main():
     spark = (SparkSession.builder.appName("DevSignal PySpark analytics")
              .config("spark.sql.session.timeZone", "UTC")
              .config("spark.sql.shuffle.partitions", "4")
-             .config("spark.ui.enabled", "false").getOrCreate())
+             .config("spark.ui.enabled", "true")
+             .config("spark.ui.prometheus.enabled", "true").getOrCreate())
     spark.sparkContext.setLogLevel("WARN")
     spark.streams.addListener(Progress())
     events = (
