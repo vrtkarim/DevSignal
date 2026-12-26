@@ -1,40 +1,101 @@
 # DevSignal
 
-DevSignal tracks software activity across three public feeds. It groups events by technology and highlights five-minute windows with unusual volumes across multiple sources.
+DevSignal tracks developer activity across six public sources. It connects software releases, model and dataset creation, repository work, technical questions and community posts. A three-minute window with activity from multiple providers can trigger an investigation. Each recommendation links back to the events and the checks behind it.
 
 ## Data sources
 
 | Source | Default poll interval | Captured fields |
 | --- | --- | --- |
-| [PyPI release feed](https://docs.pypi.org/api/feeds/#project-release-feed) | 60 seconds | Project, version, publication time, release summary, and metadata from the JSON API for a bounded set of new releases |
+| [GitHub REST API](https://docs.github.com/en/rest/issues/issues#list-repository-issues) | 7 min 30 sec without a token for the default list, 60 sec with one | Issues and pull requests with repository, number, state, labels, reactions and comments |
 | [Hacker News API](https://github.com/HackerNews/API) | 60 seconds | New stories, titles, URLs, scores, and comment counts at capture |
 | [Stack Exchange API](https://api.stackexchange.com/docs/questions) | 10 minutes | Recent Stack Overflow questions, tags, answers, views, and scores |
+| [DEV / Forem API](https://developers.forem.com/api/v1) | 2 minutes | Latest articles with tags, language, summary, reading time, reactions, comments and canonical link |
+| [Hugging Face Hub API](https://huggingface.co/docs/hub/en/api) | 60 seconds | New public model and dataset repositories with creation time, tags, downloads, likes, task, library, license and revision when available |
+| [PyPI release feed](https://docs.pypi.org/api/feeds/#latest-updates-feed) | 2 minutes | Package releases with normalized project name, version, summary, publication time and project link |
 
-All three sources use public endpoints. Polling intervals are configurable in `.env`. The collectors sample bounded batches and honor source backoff responses. Activity counts describe collected events. They depend on source coverage and polling cadence.
+No API keys are required. GitHub defaults to Kubernetes, TypeScript, Rust, Go, CPython and Transformers. Set `GITHUB_REPOSITORIES` in `.env` to a comma-separated list in `owner/repo:topic` format. `GITHUB_TOKEN` accepts an optional personal access token. Without a token, the minimum interval is 75 seconds per configured repository to leave headroom under [GitHub's public rate limit](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). See [.env.example](.env.example) for all polling intervals.
+
+The collector records each publication once. Scores, likes and downloads describe the first observation. Missing optional metadata can be null. Latest-page polling is a sample. Fast-moving feeds, caching, long outages and the 100-item limits for DEV and each Hub endpoint can leave gaps. The collector never downloads packages, model files or dataset contents.
+
+## Explore a snapshot without Kafka
+
+With JDK 17+, Maven 3.9+ and Python 3, run these commands from the repository root in Bash or PowerShell 7.4+.
+
+```sh
+mvn -f ingestion/pom.xml verify
+java -jar ingestion/target/collector.jar --snapshot > ingestion/target/snapshot.json
+python tools/report.py ingestion/target/snapshot.json
+```
+
+Open `output/devsignal.html` locally. The self-contained report shows coverage, recent activity and searchable metadata. Select a source bar to filter records or expand a title to inspect the payload. Pass several JSON files in capture order to merge snapshots by event ID. The report uses the hour before the last capture. Its counts include recent and unclassified events while the database contains finalized, classified windows.
 
 ## Pipeline
 
 ```text
-PyPI / Hacker News / Stack Overflow
+GitHub / Hacker News / Stack Overflow / DEV / Hugging Face / PyPI
              |
        Java collector
              |
        Kafka data.raw ---> Parquet raw archive
              |
          Java Spark
-       parse, validate, deduplicate
+       parse, validate, deduplicate ---> data.deadletter / data.late
              |
        Kafka data.cleaned ---> Parquet clean archive
              |
           PySpark
-       event-time windows, source counts, evidence
+       event-time windows, project joins, anomaly scores
              |
        Kafka data.features / events.detected + PostgreSQL
+             |
+          Observer
+             |
+       Kafka agents.requests
+             |
+       Investigator <--- PostgreSQL activity and Parquet clean archive
+             |
+       Kafka agents.results + PostgreSQL investigations
+             |
+       Analytics <--- PostgreSQL activity history
+             |
+       Kafka agents.results + PostgreSQL forecast
+             |
+       Critic ---> Kafka agents.results + PostgreSQL evidence checks
+             |
+       Decision ---> Kafka decisions + PostgreSQL recommendations
 ```
 
-The Java collector stores events in SQLite before publishing them with the Kafka Java client. It marks each event as delivered after Kafka acknowledges it. Java Spark checks the JSON fields and timestamps, keeps source offsets, and deduplicates on event ID with a two-hour ingestion watermark. PySpark uses five-minute UTC windows and a 15-minute event-time watermark to accommodate different source delays. It keeps one evidence reference per source. A tagged window generates an alert when it has at least eight distinct events from two or more sources. The threshold is a starting heuristic. The minimum count is configurable through `ALERT_MIN_EVENTS`.
+The Java collector stores events in SQLite before publishing them with the Kafka Java client. It marks each event as delivered after Kafka acknowledges it. Provider-specific IDs survive retries. PyPI uses normalized project and version, and Hub IDs include the repository kind. The collector schedules feeds independently and respects HTTP retry delays. The two Hub requests share a cooldown. The SQLite outbox retains delivered IDs and payloads for replay protection, so plan for disk growth on long runs.
 
-Arrival of newer events closes older windows. Results resume from persistent Spark checkpoints. Kafka can repeat an output after a failed batch, so consumers can deduplicate by `feature_id` or `event_id`.
+Java Spark validates the envelope, timestamps, source and Kafka key, keeps source offsets and deduplicates on event ID with a two-hour ingestion watermark. PySpark uses three-minute UTC windows and a **30-minute event-time watermark** to accommodate delayed feeds. Newer events advance the watermark. Without fresh input the latest windows stay open. Very late events can remain in Parquet without entering finalized summaries.
+
+### Project matches and anomaly detection
+
+**Project matches.** A stateful Spark join matches a PyPI release or GitHub issue or pull request with another provider's event in the following hour. The start is inclusive and the end is exclusive. [The project mapping](spark/projects.py) connects package names, repositories, exact DEV and Stack Overflow tags, Hub library names and GitHub links on Hacker News. Both sides use watermarks, so a later publication can arrive first. Broad topic labels alone never produce a project match.
+
+Each matched pair goes to `project_matches` and Kafka `data.features`. One event can have multiple matches. A PyPI release followed by a matching GitHub issue or Stack Overflow question triggers a `release_followup` investigation. The original topics can differ. The investigator retrieves both records and the decision requests human review because an affected version has yet to be established. This immediate signal runs separately from volume detection.
+
+**Activity bursts.** Schema v3 retains the three-minute provider and event-type counts, maximum ingestion delay and one reference per kind. Models and datasets share one Hub provider. The initial gate requires at least `ALERT_MIN_EVENTS` (default 8) across two or more providers. For each classified topic, the [detector](spark/detection.py) compares the count with the preceding hour of finalized, nonempty three-minute windows. The current observation is excluded.
+
+- With at least ten prior windows, a candidate must also reach `ANOMALY_THRESHOLD` (default 3). The score is `(events - median) / max(1, sqrt(median), 1.4826 * MAD)`. MAD is the median absolute deviation. The denominator stays positive even when every prior count is identical.
+- With fewer than ten observations the count gate still admits candidates, marked `insufficient_history` with a null score. A missing window may be a coverage gap. The detector does not fill those gaps with zeros.
+- The feature includes Pearson correlations for provider pairs with at least ten shared observations and variation on both sides. Correlation describes co-movement and cannot establish causality.
+
+**Sliding windows.** Spark computes distinct counts for 5, 15 and 60 minutes, sliding by 1, 5 and 15 minutes respectively. PostgreSQL stores these in `rolling_activity`. The `activity_growth` view compares each count to the immediately preceding **non-overlapping** period of the same length. Missing or zero denominators give null growth. Different feeds have different coverage, so a spike can reflect a backfill.
+
+**Quality and replay.** Invalid records go to `data.deadletter` with a reason, original Kafka partition and offset, and base64 input for bodies up to 32 KiB. The raw Parquet archive retains full records. Valid events with ingestion delay above 30 minutes also produce a `data.late` notice and continue to normalization. A delayed publication may still be accepted during backfill. `stream_batches` records actual PySpark watermark drops per operator group and query batch. One record can affect several sliding windows, so drop counts are not unique event counts.
+
+The original three-minute state checkpoint stays compatible. New queries replay retained records into separate checkpoints. Existing finalized activity rows remain unchanged. Kafka delivery can repeat after a failure. Use `feature_id`, `event_id`, `(event_id, agent)` for agent results, and the raw partition and offset for quality messages to identify repeats.
+
+### Investigation workflow
+
+The Observer stores one request per detected `event_id` in PostgreSQL and publishes it to `agents.requests` using that ID as the Kafka key. The Investigator reads the prior hour of activity for the same technology and window size plus the alert window from PostgreSQL. It resolves the alert's event IDs against committed Parquet batches, records any missing references, and stores and publishes the evidence to `agents.results`. An input replay reuses the persisted request and result. A crash between Kafka acknowledgement and recording publication in PostgreSQL can cause a repeat Kafka message with the same key.
+
+The Analytics agent consumes Investigator results and trains a per-topic Poisson regression on up to 14 days of finalized three-minute counts. It forecasts the next full hour from the next three-minute boundary, using recent counts and the source breakdown. Missing windows within the history represent zero collected events. Training and forecasting use the same observation lag to account for window finalization. The agent compares mean absolute error with a baseline that repeats the last observed hourly count on a chronological holdout, then refits on the available completed examples.
+
+A numeric forecast requires 24 training hours, six holdout hours, and activity in at least five training hours. The agent reports `insufficient_history` when the data is stale or falls short of those thresholds. A forecast includes the model version, horizon, sample sizes, and both errors. The agent stores the result on the investigation and publishes it to `agents.results` with `agent: analytics` and the same `event_id`.
+
+Analytics also selects publication and repository breakdowns when those event kinds are present. The Critic checks evidence identity, topic, time, source coverage, totals, source concentration, recent median activity and holdout performance. The Decision agent sends a recommendation to `decisions`. A score of 0.2 indicates missing evidence or inconsistent counts, 0.5 indicates another failed check and 0.9 indicates that all checks passed. These policy scores have no probability calibration. Only a score of 0.9 recommends monitoring the next hour. Other cases require human review. No external actions are automated.
 
 ## Run on WSL
 
@@ -45,14 +106,25 @@ make test
 make up
 make ps
 make data
+make trends
+make matches
+make anomalies
+make quality
+make investigations
+make decisions
+make health
 ```
 
-The initial build resolves Java and Spark dependencies. Later runs of `make up` reuse locally built images. Run `make build` after changing the collector or Spark source code. `make logs` follows the three applications. Press Ctrl+C to close the viewer. `make read TOPIC=data.raw` shows input records, `make read` shows the Java output, and `make read TOPIC=data.features` shows the PySpark output. `make archive` lists the Parquet directories. `make down` stops the services and retains their data volumes.
+The initial build resolves dependencies. Later runs of `make up` reuse locally built images. Run `make build` after changing application source code. `make logs` follows the applications. `make read TOPIC=events.detected` shows alerts, `make read TOPIC=agents.requests` shows requests, and `make read TOPIC=agents.results` shows evidence and forecasts. `make investigations` summarizes the forecast status and next-hour count for each investigation. Press Ctrl+C to stop following logs or messages. `make archive` lists the Parquet directories. `make down` stops the services and retains their data volumes.
 
-If the collector logs API connection errors, check WSL internet access. For a project checked out on a Windows drive, run `make collect-host` from WSL to fetch one batch with a Windows Java 17+ installation and queue it for the collector. Spark adds PostgreSQL rows as newer event timestamps close five-minute windows.
+For an offline rebuild on a machine that already has the optional Maven cache image and `output/java-collector-build/compose.cache.yaml`, use `make test COMPOSE="docker compose -f compose.yaml -f output/java-collector-build/compose.cache.yaml"`. New installations need internet access for the first build.
+
+If the collector logs API connection errors, check WSL internet access. For a project checked out on a Windows drive, run `make collect-host` from WSL to fetch one batch with Windows Java 17+, queue it for the collector and write `output/latest.json` and `output/latest.html` using Python 3. Export `GITHUB_REPOSITORIES` or `GITHUB_TOKEN` in WSL to pass those settings to the Windows snapshot. The host fallback runs once. Follow the configured API intervals before repeating it.
 
 Kafka binds to the WSL host on `127.0.0.1:29092`. Compose services use `kafka:19092`. PostgreSQL uses development credentials on the Compose network.
 
 ## Project scope
 
-Kafka starts in KRaft mode with seven project topics and three partitions each. This implementation covers collection, normalization, storage, feature windows, and detection. Predictive modeling, the agent services, and monitoring dashboards are future work.
+Kafka starts in KRaft mode with seven pipeline topics, two quality topics and three partitions each. `make test` runs the Java collector tests during the image build, Python review and forecast tests, Spark aggregations and a two-batch stream join with out-of-order arrivals. It also checks duplicate handling, time boundaries, unrelated projects, cold starts and constant baselines. `make health` lists service status, per-source classified activity in the last day, investigation completion and Kafka consumer lag. `make quality` shows recent state-store drops and the end offsets of both quality topics. Use `make read TOPIC=data.deadletter` to inspect rejected messages and `make read TOPIC=decisions` for the evidence and recommendation.
+
+This is a single-broker development stack. Long-term retention policies, high availability, calibrated decision scores and continuous monitoring dashboards remain deployment work.

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>DevSignal · Activity explorer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f7;color:#142f3f;font:15px/1.5 'Segoe UI',system-ui,sans-serif}
+header{background:#112d3b;color:#fff;border-bottom:4px solid #21b39e}
+main,.head{max-width:1220px;margin:auto;padding:26px 4%}
+.head,.brand,.row,.filters,footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{font-size:22px;font-weight:650;letter-spacing:-.6px}
+.stamp,small,h2,.tag{font:600 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.06em}
+.stamp{color:#c7eae7}
+h1{font-size:clamp(30px,4vw,44px);font-weight:650;letter-spacing:-1.7px;margin:0}
+p{color:#546877;margin:0 0 18px}
+small,h2{color:#526d7c;text-transform:uppercase}
+h2{margin:0 0 13px}
+strong{font-size:32px;font-weight:650;display:block;font-variant-numeric:tabular-nums}
+.metrics,.panels{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}
+.panels{grid-template-columns: 1fr 1.35fr}
+section,article{padding:20px 22px;background:white;border:1px solid #dbe4e7;border-radius:10px;min-width:0}
+button,select,input{background:#fff;color:inherit;font:inherit;padding:8px 11px;border:1px solid #c6d4da;border-radius:6px;max-width:100%}
+button,summary,select{cursor:pointer}
+button:hover,summary:hover,a{color:#006f64}
+button:disabled{cursor:default;opacity:.45}
+.bar{display:grid;grid-template-columns:120px 1fr 36px;gap:10px;width:100%;align-items:center;border:0;padding:6px 0;text-align:left;font-size:14px}
+.bar[aria-pressed=true]{color:#006f64;font-weight:700}
+.track{background:#eff4f6;border-radius:3px;overflow:hidden}
+.fill{height:11px;display:block;border-radius:3px}
+.bar b{text-align:right}
+#plot{display:flex;gap:4px;align-items:stretch;height:159px;margin-top:10px}
+.bin{flex:1;display:flex;justify-content:end;flex-direction:column;gap:0;min-width:1px;background:#f1f5f7;border-radius:3px;overflow:hidden}
+.bin:hover{outline:2px solid #557183}
+.axis{font-size:12px;font-variant-numeric:tabular-nums;margin:6px 0 0;color:#526d7c}
+#hint{font-size:13px;margin:10px 0 0}
+.filters{justify-content:flex-start;margin:12px 0 18px;gap:8px}
+input{flex:auto;min-width:170px}
+.details{display:grid;grid-template-columns:132px 120px 1fr 114px;gap:12px;align-items:start;padding:14px 0;border-top:1px solid #e0e7eb;font-size:14px}
+.details>*{min-width:0;overflow-wrap:anywhere}
+.tag{letter-spacing:0;color:#354e60}
+details{font-size:14px}
+summary{font-weight:600}
+pre{white-space:pre-wrap;word-break:break-word;padding:14px;border-radius:6px;background:#f1f5f7;font:13px/1.6 Consolas,monospace}
+footer{margin-top:14px;font-size:14px}
+footer button{margin-left:6px}
+@media(max-width:820px){.metrics{grid-template-columns:1fr 1fr}.panels{grid-template-columns:1fr}.details{grid-template-columns:1fr 1fr;gap:6px}.details details{grid-column:1/-1;grid-row:2}.details .tag:last-child{grid-column:1/-1}.metrics,.panels{gap:8px}section,article{padding:14px}.bar{grid-template-columns:105px 1fr 32px}strong{font-size:26px}}
+</style>
+<header><div class="head">
+  <div class="brand"><svg width="36" height="28" viewBox="0 0 36 28" aria-hidden="true"><path d="M3 18V10M11 24V4M19 20V8M27 26V2M35 17V11" stroke="#42dac4" stroke-width="4"/></svg>DevSignal</div>
+  <div class="stamp" id="stamp"></div>
+</div></header>
+<main>
+  <h1>Developer activity</h1>
+  <p>First observations from public feeds. Counts reflect the pages collected during this snapshot.</p>
+  <div class="metrics">
+    <article><small>Unique events</small><strong id="count"></strong></article>
+    <article><small>Public sources</small><strong id="providers"></strong></article>
+    <article><small>Classified topics</small><strong id="topics"></strong></article>
+    <article><small>Repeat rows removed</small><strong id="repeats"></strong></article>
+  </div>
+  <div class="panels">
+    <section><h2>Events by source</h2><div id="sources"></div></section>
+    <section><h2>Last hour of activity · 3-minute intervals</h2>
+      <div id="plot" role="img" aria-label="Event counts by source in the hour before capture"></div>
+      <div class="row axis"><span id="start"></span><span>UTC</span><span id="end"></span></div>
+      <p id="hint"></p>
+    </section>
+  </div>
+  <section>
+    <div class="row"><h2 style="margin:0">Event explorer</h2><small id="matches" aria-live="polite"></small></div>
+    <div class="filters">
+      <input id="query" type="search" placeholder="Search titles, tags or metadata" aria-label="Search events">
+      <select id="source" aria-label="Source"><option value="">All sources</option></select>
+      <select id="topic" aria-label="Topic"><option value="">All topics</option></select>
+      <select id="kind" aria-label="Event type"><option value="">All types</option></select>
+      <button id="reset">Reset</button>
+    </div>
+    <div id="records"></div>
+    <footer><span id="page"></span><div><button id="prev">Previous</button><button id="next">Next</button></div></footer>
+  </section>
+</main>
+<script type="application/json" id="data"><!-- DATA --></script>
+<script>
+const $ = id => document.getElementById(id)
+const {rows,events,captured} = JSON.parse($('data').textContent)
+const names = new Map(Object.entries({github:'GitHub', hacker_news:'Hacker News', stackoverflow:'Stack Overflow',
+  huggingface:'Hugging Face',devto:'DEV',pypi:'PyPI'}))
+const colors = ['#0b9083','#345c93','#cb733f','#8065ad','#b35873','#758c49']
+const sources = [...new Set(events.map(e=>e.source))].sort()
+const topics = [...new Set(events.map(e=>e.topic))].sort()
+const kinds = [...new Set(events.map(e=>e.payload.kind || 'other'))].sort()
+const label = source => names.get(source) || source
+const color = source => colors[sources.indexOf(source)%colors.length]
+const clock = ms => new Date(ms).toISOString().slice(11,16)
+const end = Date.parse(captured)
+const start = end - 3600000
+const fmt = n => n.toLocaleString('en-US')
+function node(tag,text,cls=''){
+  const n = document.createElement(tag)
+  n.className = cls
+  n.textContent = text
+  return n
+}
+$('stamp').textContent = 'SNAPSHOT   /   ' + new Date(end).toISOString().slice(0,16).replace('T',' ')+' UTC'
+$('count').textContent = fmt(events.length)
+$('topics').textContent = topics.filter(t=>t!=='general').length
+$('providers').textContent = sources.length
+$('repeats').textContent = fmt(rows-events.length)
+for(const s of sources) $('source').add(new Option(label(s),s))
+for(const t of topics) $('topic').add(new Option(t,t))
+for(const k of kinds) $('kind').add(new Option(k.replaceAll('_',' '),k))
+const totals = sources.map(s=>[s,events.filter(e=>e.source===s).length]).sort((a,b)=>b[1]-a[1])
+for(const [s,count] of totals){
+  const btn = node('button',label(s),'bar')
+  btn.dataset.source = s
+  const track = node('span','','track'), fill = node('span','','fill')
+  fill.style.width = count/totals[0][1]*100+'%'
+  fill.style.background = color(s)
+  track.append(fill)
+  btn.append(track,node('b',fmt(count)))
+  btn.onclick = ()=>{ $('source').value = $('source').value===s?'':s; refresh() }
+  $('sources').append(btn)
+}
+const bins = Array.from({length:20},()=>new Map())
+for(const event of events){
+  const time = Date.parse(event.event_time)
+  const bin = time>start && time<=end && bins[Math.ceil((time-start)/180000)-1]
+  if(bin) bin.set(event.source,(bin.get(event.source)||0)+1)
+}
+const sizes = bins.map(bin=>[...bin.values()].reduce((n,c)=>n+c,0))
+const peak = Math.max(...sizes)
+$('start').textContent = clock(start)
+$('end').textContent = clock(end)
+$('hint').textContent = fmt(sizes.reduce((n,c)=>n+c,0))+' events in the last hour. Peak interval had '+peak+'.'
+bins.forEach((bin,i)=>{
+  const bar = node('div','','bin')
+  bar.title = clock(start+i*180000)+' UTC · '+sizes[i]+' events'
+  for(const s of sources){
+    if(!bin.has(s)) continue
+    const part = node('div','')
+    part.style.height = bin.get(s)/peak*100+'%'
+    part.style.background = color(s)
+    bar.title += '\n'+label(s)+'  '+bin.get(s)
+    bar.append(part)
+  }
+  $('plot').append(bar)
+})
+events.sort((a,b)=>Date.parse(b.event_time)-Date.parse(a.event_time))
+const pageSize=20
+let offset=0
+function refresh(reset=true){
+  if(reset) offset=0
+  const source=$('source').value, topic=$('topic').value, kind=$('kind').value, q=$('query').value.toLowerCase().trim()
+  document.querySelectorAll('.bar').forEach(b=>b.setAttribute('aria-pressed',b.dataset.source===source))
+  const result = events.filter(e=>(!source||e.source===source)&&(!topic||e.topic===topic)&&
+    (!kind||(e.payload.kind||'other')===kind)&&(!q||JSON.stringify(e).toLowerCase().includes(q)))
+  $('matches').textContent = fmt(result.length)+(result.length===1?' match':' matches')
+  $('records').replaceChildren()
+  for(const e of result.slice(offset,offset+pageSize)){
+    const row = node('div','','details')
+    const provider = node('div',label(e.source))
+    provider.style.borderLeft = '4px solid '+color(e.source)
+    provider.style.paddingLeft = '7px'
+    provider.append(document.createElement('br'),node('span',(e.payload.kind||'other').replaceAll('_',' '),'tag'))
+    const info = node('details','')
+    info.append(node('summary',e.title))
+    if(/^https?:\/\//i.test(e.url)){
+      const link=node('a','Open source ↗')
+      link.href=e.url
+      link.target='_blank'
+      link.rel='noreferrer noopener'
+      info.append(link)
+    }
+    info.append(node('pre',JSON.stringify(e,null,2)))
+    row.append(provider,node('span',e.topic,'tag'),info,node('span',e.event_time.slice(0,16).replace('T',' ')+' UTC','tag'))
+    $('records').append(row)
+  }
+  $('page').textContent = result.length ? (offset+1)+'–'+Math.min(offset+pageSize,result.length)+' of '+fmt(result.length) : 'No events match these filters.'
+  $('prev').disabled = offset===0
+  $('next').disabled = offset+pageSize>=result.length
+}
+const controls = ['source','topic','kind','query']
+for(const id of controls) $(id).oninput=()=>refresh()
+$('reset').onclick=()=>{ controls.forEach(id=>$(id).value=''); refresh() }
+function page(delta){ offset+=delta; refresh(false); $('query').scrollIntoView({block:'center'}) }
+$('prev').onclick=()=>page(-pageSize)
+$('next').onclick=()=>page(pageSize)
+refresh()
+</script>
+</html>

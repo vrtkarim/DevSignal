@@ -23,21 +23,17 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:19092", "--list"]
+      test: ["CMD", "/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/19092"]
       interval: 10s
-      timeout: 10s
+      timeout: 5s
       retries: 12
 
   kafka-init:
-    image: apache/kafka:4.1.1
+    image: devsignal-agents:local
     profiles: [tools]
-    entrypoint: ["/bin/bash", "-ec"]
-    command:
-      - |
-        for topic in data.raw data.cleaned data.features events.detected agents.requests agents.results decisions; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 \
-            --create --if-not-exists --topic "$$topic" --partitions 3 --replication-factor 1
-        done
+    entrypoint: ["python", "/app/kafka_init.py"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
     depends_on:
       kafka:
         condition: service_healthy
@@ -45,11 +41,17 @@ services:
   collector:
     image: devsignal-collector:java
     build: ./ingestion
+    restart: on-failure:3
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      PYPI_POLL_SECONDS: ${PYPI_POLL_SECONDS:-60}
+      GITHUB_POLL_SECONDS: ${GITHUB_POLL_SECONDS:-60}
+      GITHUB_REPOSITORIES: ${GITHUB_REPOSITORIES:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       HN_POLL_SECONDS: ${HN_POLL_SECONDS:-60}
       STACKOVERFLOW_POLL_SECONDS: ${STACKOVERFLOW_POLL_SECONDS:-600}
+      DEVTO_POLL_SECONDS: ${DEVTO_POLL_SECONDS:-120}
+      HF_POLL_SECONDS: ${HF_POLL_SECONDS:-60}
+      PYPI_POLL_SECONDS: ${PYPI_POLL_SECONDS:-120}
     volumes:
       - collector-data:/data
     depends_on:
@@ -73,6 +75,7 @@ services:
   java-spark:
     image: devsignal-spark:local
     build: ./spark
+    restart: on-failure:3
     command: ["--class", "devsignal.Normalize", "/app/normalize.jar"]
     volumes:
       - spark-data:/data
@@ -82,9 +85,11 @@ services:
 
   pyspark:
     image: devsignal-spark:local
+    restart: on-failure:3
     command: ["/app/analytics.py"]
     environment:
       ALERT_MIN_EVENTS: ${ALERT_MIN_EVENTS:-8}
+      ANOMALY_THRESHOLD: ${ANOMALY_THRESHOLD:-3}
     volumes:
       - spark-data:/data
     depends_on:
@@ -92,6 +97,50 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+
+  observer:
+    image: devsignal-agents:local
+    build: ./agents
+    command: ["observer"]
+    environment: &agent-environment
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      POSTGRES_DSN: postgresql://devsignal:devsignal-local@postgres:5432/devsignal
+    depends_on: &agent-dependencies
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  investigator:
+    image: devsignal-agents:local
+    command: ["investigator"]
+    environment: *agent-environment
+    volumes:
+      - spark-data:/data:ro
+    depends_on: *agent-dependencies
+    restart: unless-stopped
+
+  analytics:
+    image: devsignal-agents:local
+    command: ["analytics"]
+    environment: *agent-environment
+    depends_on: *agent-dependencies
+    restart: unless-stopped
+
+  critic:
+    image: devsignal-agents:local
+    command: ["critic"]
+    environment: *agent-environment
+    depends_on: *agent-dependencies
+    restart: unless-stopped
+
+  decision:
+    image: devsignal-agents:local
+    command: ["decision"]
+    environment: *agent-environment
+    depends_on: *agent-dependencies
+    restart: unless-stopped
 
 volumes:
   kafka-data:

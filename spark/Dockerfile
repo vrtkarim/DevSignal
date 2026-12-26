@@ -26,6 +26,6 @@ RUN printf 'pass\n' >/tmp/resolve.py \
           /tmp/devsignal-ivy/jars/*commons-pool2*.jar /opt/spark/jars/ \
     && rm -rf /tmp/devsignal-ivy
 COPY --from=java-build /build/normalize.jar /app/normalize.jar
-COPY analytics.py /app/
+COPY analytics.py detection.py projects.py /app/
 USER spark
 ENTRYPOINT ["/opt/spark/bin/spark-submit", "--master", "local[2]", "--driver-memory", "1g"]

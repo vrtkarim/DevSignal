@@ -39,24 +39,56 @@ public final class Normalize {
                 .trigger(Trigger.ProcessingTime("10 seconds"))
                 .start();
 
-        Dataset<Row> clean = raw.select(
+        Dataset<Row> parsed = raw.select(
+                        col("value").alias("raw_value"),
                         from_json(col("value").cast("string"), EVENT).alias("item"),
                         col("key").cast("string").alias("kafka_key"),
                         get_json_object(col("value").cast("string"), "$.payload").alias("payload_json"),
                         col("partition").alias("raw_partition"), col("offset").alias("raw_offset"))
-                .select("item.*", "kafka_key", "payload_json", "raw_partition", "raw_offset")
+                .select("item.*", "kafka_key", "payload_json", "raw_partition", "raw_offset", "raw_value")
                 .withColumn("event_time", try_to_timestamp(col("event_time")))
                 .withColumn("ingested_at", try_to_timestamp(col("ingested_at")))
-                .filter(col("source").isin("pypi", "hacker_news", "stackoverflow")
-                        .and(length(trim(col("event_id"))).gt(0))
-                        .and(length(trim(col("topic"))).gt(0))
-                        .and(col("topic").equalTo(col("kafka_key")))
-                        .and(length(trim(col("title"))).gt(0))
-                        .and(col("event_time").isNotNull())
-                        .and(col("ingested_at").isNotNull())
-                        .and(col("event_time").leq(expr("ingested_at + INTERVAL 5 MINUTES")))
-                        .and(col("ingested_at").leq(expr("current_timestamp() + INTERVAL 5 MINUTES"))))
-                .drop("kafka_key")
+                .withColumn("reason", expr("""
+                    CASE
+                      WHEN source IS NULL OR source NOT IN
+                        ('github','hacker_news','stackoverflow','pypi','devto','huggingface') THEN 'invalid_source_or_json'
+                      WHEN event_id IS NULL OR NOT startswith(event_id, concat(source, ':'))
+                        OR length(trim(event_id)) <= length(source)+1 THEN 'invalid_event_id'
+                      WHEN topic IS NULL OR trim(topic) = '' OR kafka_key IS NULL OR topic <> kafka_key THEN 'invalid_key'
+                      WHEN title IS NULL OR trim(title) = '' OR url IS NULL OR trim(url) = '' THEN 'missing_content'
+                      WHEN payload_json IS NULL OR NOT startswith(payload_json, '{') THEN 'invalid_payload'
+                      WHEN NOT coalesce(CASE source
+                        WHEN 'github' THEN get_json_object(payload_json, '$.kind') IN ('issue','pull_request')
+                        WHEN 'huggingface' THEN get_json_object(payload_json, '$.kind') IN ('model','dataset')
+                        WHEN 'devto' THEN get_json_object(payload_json, '$.kind') = 'article'
+                        WHEN 'pypi' THEN get_json_object(payload_json, '$.kind') = 'release'
+                        ELSE true END, false) THEN 'invalid_kind'
+                      WHEN event_time IS NULL OR ingested_at IS NULL THEN 'invalid_timestamp'
+                      WHEN event_time > ingested_at + INTERVAL 5 MINUTES
+                        OR ingested_at > current_timestamp() + INTERVAL 5 MINUTES THEN 'future_timestamp'
+                    END
+                    """));
+
+        // Delay is a diagnostic. Spark may still accept an old event during a backfill.
+        StreamingQuery quality = parsed
+                .filter("reason IS NOT NULL OR event_time < ingested_at - INTERVAL 30 MINUTES")
+                .select(when(col("reason").isNull(), "data.late").otherwise("data.deadletter").alias("topic"),
+                        concat_ws(":", lit("data.raw"), col("raw_partition"), col("raw_offset")).alias("key"),
+                        to_json(struct(col("raw_partition"), col("raw_offset"), col("kafka_key"),
+                                col("source"), col("event_id"), col("topic"), col("event_time"), col("ingested_at"),
+                                coalesce(col("reason"), lit("ingestion_delay_over_30m")).alias("reason"),
+                                expr("unix_timestamp(ingested_at) - unix_timestamp(event_time)").alias("delay_seconds"),
+                                when(col("reason").isNotNull().and(length(col("raw_value")).leq(32768)),
+                                        base64(col("raw_value"))).alias("raw_base64"))).alias("value"))
+                .writeStream().format("kafka")
+                .option("kafka.bootstrap.servers", BROKER)
+                .option("kafka.enable.idempotence", "true")
+                .option("checkpointLocation", ROOT + "/checkpoints/quality-v1")
+                .trigger(Trigger.ProcessingTime("10 seconds"))
+                .start();
+
+        Dataset<Row> clean = parsed.filter(col("reason").isNull())
+                .drop("kafka_key", "raw_value", "reason")
                 .withWatermark("ingested_at", "2 hours")
                 .dropDuplicatesWithinWatermark(new String[]{"event_id"});
 
@@ -69,6 +101,7 @@ public final class Normalize {
             spark.streams().awaitAnyTermination();
         } finally {
             archive.stop();
+            quality.stop();
             normalized.stop();
             spark.stop();
         }

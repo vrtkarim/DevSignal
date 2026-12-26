@@ -47,13 +47,24 @@ public final class Collector {
         try {
             var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
                     .followRedirects(HttpClient.Redirect.NORMAL).build();
-            var sources = new Sources(http, JSON, details, "https://pypi.org",
-                    "https://hacker-news.firebaseio.com/v0", "https://api.stackexchange.com/2.3/questions");
+            var sources = new Sources(http, JSON, details, "https://hacker-news.firebaseio.com/v0",
+                    "https://api.stackexchange.com/2.3/questions");
+            var publications = new Publications(http, JSON, "https://dev.to/api",
+                    "https://huggingface.co/api", "https://pypi.org");
+            var githubHttp = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+                    .version(HttpClient.Version.HTTP_1_1).build();
+            var github = new GitHub(githubHttp, JSON, "https://api.github.com",
+                    System.getenv().getOrDefault("GITHUB_TOKEN", ""),
+                    System.getenv().getOrDefault("GITHUB_REPOSITORIES", ""));
             var feeds = List.of(
-                    new Feed("pypi", interval("PYPI_POLL_SECONDS", 60, 60), sources::pypi),
+                    new Feed("github", interval("GITHUB_POLL_SECONDS", 60, github.minimumPollSeconds()),
+                            github::fetch),
                     new Feed("hacker_news", interval("HN_POLL_SECONDS", 60, 60), sources::hackerNews),
                     new Feed("stackoverflow", interval("STACKOVERFLOW_POLL_SECONDS", 600, 300),
-                            sources::stackOverflow));
+                            sources::stackOverflow),
+                    new Feed("devto", interval("DEVTO_POLL_SECONDS", 120, 60), publications::articles),
+                    new Feed("huggingface", interval("HF_POLL_SECONDS", 60, 60), publications::huggingFace),
+                    new Feed("pypi", interval("PYPI_POLL_SECONDS", 120, 60), publications::releases));
             if (snapshot) {
                 snapshot(feeds);
             } else {

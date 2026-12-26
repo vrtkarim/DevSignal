@@ -1,0 +1,789 @@
+% DevSignal | Self-contained technical report. All figures are vector TikZ.
+% Compile twice from the source directory with
+%   pdflatex devsignal-java-spark-pyspark.tex
+% Set \screenfalse below for a fully neutral palette, or define \PrintEdition
+% before \input. All content, symbols and pagination remain the same.
+\documentclass[11pt,a4paper]{article}
+\newif\ifscreen
+\screentrue
+\ifdefined\PrintEdition\screenfalse\fi
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage[a4paper,hmargin=24mm,top=25mm,bottom=24mm,headheight=24pt,headsep=18pt,footskip=32pt]{geometry}
+\usepackage{amsmath,lmodern,tgpagella}
+\usepackage[scale=.91]{tgheros}
+\usepackage[scaled=.99,noupquote]{inconsolata}
+% Load scalable font maps locally even with a minimal distribution font index.
+\ifdefined\pdfmapfile
+ \pdfmapfile{=qpl.map}
+ \pdfmapfile{=qhv.map}
+ \pdfmapfile{=zi4.map}
+\fi
+\ifdefined\pdfgentounicode
+ \input{glyphtounicode}
+ \pdfgentounicode=1
+\fi
+\usepackage{microtype}
+\DisableLigatures{encoding=T1,family=zi4}
+\usepackage{xcolor}
+\usepackage{array,tabularx,booktabs,ragged2e,colortbl}
+\usepackage{fancyhdr,listings,tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[unicode,hidelinks,bookmarksopen=true,pdfdisplaydoctitle=true]{hyperref}
+\hypersetup{pdftitle={DevSignal | Java, Apache Spark and PySpark},
+ pdfsubject={A code walkthrough from API ingestion to evidence-based review},
+ pdfauthor={DevSignal},pdfkeywords={Java 17, Structured Streaming, PySpark, Kafka, event time}}
+\definecolor{ink}{gray}{.16}
+\definecolor{muted}{gray}{.335}
+\definecolor{rulegray}{gray}{.77}
+\definecolor{wash}{gray}{.955}
+\ifscreen
+ \definecolor{accent}{HTML}{A33D08}
+\else
+ \definecolor{accent}{gray}{.22}
+\fi
+\urlstyle{tt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt}
+\setlength{\emergencystretch}{1.4em}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+\linespread{1.055}
+\raggedbottom
+\pagestyle{fancy}
+\fancyhf{}
+\newcommand{\running}{Overview}
+\newcommand{\folio}{\sffamily\fontsize{9.5}{11}\selectfont}
+\fancyhead[L]{{\folio\bfseries\color{ink}DevSignal\quad\color{muted}\mdseries Engineering report}}
+\fancyhead[R]{{\folio\color{muted}\running}}
+\fancyfoot[L]{{\folio\color{muted}Java 17\quad/\quad Apache Spark 4.0.1\quad/\quad PySpark}}
+\fancyfoot[R]{{\folio\color{ink}\bfseries\thepage\enspace\color{muted}\mdseries/\enspace\pageref*{last}}}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rulegray}\leaders\hrule height .55pt\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\newcommand{\caps}[1]{{\sffamily\bfseries\fontsize{9.5}{11}\selectfont\textls[100]{\MakeUppercase{#1}}}}
+\newcommand{\C}[1]{{\ttfamily\detokenize{#1}}}
+\newcommand{\hi}[1]{{\color{accent}\bfseries #1}}
+\newcommand{\strong}[1]{{\sffamily\bfseries #1}}
+\newcommand{\startpage}[4]{\clearpage\renewcommand{\running}{#2}%
+ \phantomsection\label{#1}\pdfbookmark[1]{#1\space #3}{chapter-#1}%
+ {\color{accent}\caps{#1\enspace / \enspace #2}\par}\vspace{1pt}%
+ {\sffamily\bfseries\fontsize{23}{26}\selectfont\raggedright #3\par}%
+ \vspace{1pt}{\fontsize{12.25}{16.3}\selectfont\raggedright\color{muted}#4\par}\vspace{3pt}}
+\newcommand{\sub}[1]{\par\addvspace{11pt}{\sffamily\bfseries\fontsize{14}{16}\selectfont #1\par}\nopagebreak}
+\newcommand{\src}[1]{\par\vfill\noindent{\color{rulegray}\rule{\linewidth}{.6pt}}\par
+ \vspace{-3pt}{\sffamily\fontsize{9.5}{12}\selectfont\color{muted}\raggedright #1\par}}
+\newcommand{\note}[2]{\par\addvspace{10pt}\begingroup\setlength{\fboxsep}{9pt}%
+ \noindent\colorbox{wash}{\begin{minipage}{\dimexpr\linewidth-18pt\relax}%
+ \sffamily\fontsize{11.3}{14.2}\selectfont\raggedright\hi{#1}\enspace #2\end{minipage}}\par\endgroup}
+\newcommand{\capline}[1]{\par\vspace{-1pt}{\sffamily\fontsize{10.2}{13.1}\selectfont\color{muted}\raggedright #1\par}}
+\newcommand{\refno}[1]{\hyperref[refs]{\textsuperscript{\sffamily\color{accent}[#1]}}}
+\newcommand{\codehead}[1]{\par\addvspace{8pt}{\sffamily\bfseries\fontsize{10}{12}\selectfont\color{muted}#1\par}\vspace{-1pt}}
+\lstset{basicstyle=\ttfamily\fontsize{10.45}{13.2}\selectfont\color{ink},
+ columns=fullflexible,keepspaces=true,showstringspaces=false,upquote=true,
+ frame=l,framerule=1.7pt,framesep=5pt,xleftmargin=9pt,xrightmargin=5pt,
+ rulecolor=\color{accent},backgroundcolor=\color{wash},breaklines=true,
+ keywordstyle=\color{ink},stringstyle=\color{ink},commentstyle=\itshape\color{muted},
+ aboveskip=5pt,belowskip=6pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\tbl}{\arrayrulecolor{rulegray}\sffamily\fontsize{10.8}{13.6}\selectfont\setlength{\tabcolsep}{6pt}%
+ \renewcommand{\arraystretch}{1.04}\setlength{\aboverulesep}{4pt}\setlength{\belowrulesep}{4pt}}
+\newcommand{\thd}[1]{\textbf{#1}}
+\newcommand{\Trow}{\\\midrule[.3pt]}
+\newcommand{\tabtop}{\toprule[.9pt]}
+\newcommand{\tabend}{\\\bottomrule[.9pt]}
+\newcommand{\entry}[2]{\par\noindent\hyperref[#1]{%
+ \makebox[30pt][l]{\sffamily\bfseries\color{accent}#1}#2\hfill
+ {\sffamily\bfseries\pageref*{#1}}}\par}
+\newcommand{\groupname}[1]{\par\addvspace{11pt}{\color{muted}\caps{#1}}\par\vspace{-6pt}%
+ {\color{rulegray}\rule{\linewidth}{.6pt}}\par\vspace{-4pt}}
+\tikzset{every picture/.style={x=1mm,y=1mm,>=Stealth,font=\sffamily\small,text=ink},
+ axis/.style={draw=rulegray,line width=.6pt}, flow/.style={->,draw=ink,line width=.8pt}}
+\begin{document}
+\color{ink}
+\thispagestyle{empty}
+\pdfbookmark[0]{DevSignal}{cover}
+{\color{accent}\rule{16mm}{3pt}}\hfill{\caps{Data engineering}\enspace{\color{rulegray}/}\enspace\caps{Code walkthrough}}\par
+\vspace{14mm}
+{\sffamily\bfseries\fontsize{50}{52}\selectfont DevSignal\par}
+\vspace{2mm}
+{\sffamily\fontsize{27}{32}\selectfont Java, Apache Spark and PySpark\par}
+\vspace{4mm}
+\begin{minipage}{.94\linewidth}
+\fontsize{15}{20}\selectfont\color{muted}\raggedright
+How six public feeds become a stream of validated events, and how a three-minute burst of activity leads to a review.
+\end{minipage}\par
+\vspace{17mm}
+{\caps{One observed window}\hfill\caps{24 December 2026\enspace / \enspace UTC}}\par
+\vspace{1mm}
+% Positions are seconds from 17:21 UTC in the three first-seen capture files.
+\begin{tikzpicture}
+ \foreach \x/\stamp in {35/17:21,73/17:22,111/17:23,149/17:24}{
+  \draw[axis,densely dashed] (\x,6)--(\x,43);
+  \node[below,text=muted] at (\x,6) {\stamp};
+ }
+ \foreach \y/\lab/\n in {38/Hub models/14,24/Hub datasets/3,10/HN story/1}{
+  \node[anchor=west,inner sep=0pt] at (0,\y){\lab};
+  \node[anchor=east,inner sep=0pt,font=\sffamily\bfseries] at (161,\y){\n};
+  \draw[axis] (35,\y)--(149,\y);
+ }
+ \foreach \t in {5,10,12,19,30,54,55,64,81,93,119,127,146,165}{
+  \draw[ink,line width=1.15pt] ({35+38*\t/60},35)--++(0,6);}
+ \foreach \t in {87,92,168}{
+  \draw[ink,line width=1.15pt] ({35+38*\t/60},21)--++(0,6);}
+ \fill[accent] (40.7,10) ++(-1.6,0)--++(1.6,3)--++(1.6,-3)--++(-1.6,-3)--cycle;
+\end{tikzpicture}
+\capline{Each mark places one publication at its event time. The diamond marks the only Hacker News story. All 17 other publications came from Hugging Face.}
+\vspace{9mm}
+{\sffamily\bfseries\fontsize{19}{23}\selectfont Why did 18 events need a human reviewer?\par}
+{\fontsize{12.6}{17.3}\selectfont\raggedright
+The previous 17 active windows for machine learning had a median of four events. This window had 18, but one provider supplied 94.4\% of them. The detector flagged the jump in volume. The review checks then identified how much the result depended on a single feed.\par}
+\vfill
+{\color{rulegray}\rule{\linewidth}{.7pt}}\par
+{\sffamily\color{muted}DevSignal\enspace / \enspace Technical report\hfill Java 17\enspace / \enspace Spark 4.0.1\enspace / \enspace Kafka 4.1.1}
+\clearpage
+\pdfbookmark[0]{Contents}{contents}
+{\sffamily\bfseries\fontsize{26}{28}\selectfont Contents\par}
+{\fontsize{12.4}{16.5}\selectfont\raggedright
+Two DevSignal services use Java. A standalone service fetches and queues records. A second Java program runs on Spark to validate them. PySpark then uses the same processing engine in a separate application to count events and match projects.\par}
+\begingroup
+\setlength{\parskip}{2.5pt}
+\groupname{System design}
+\entry{01}{From a public feed to a decision}
+\groupname{The Java collector}
+\entry{02}{The event shared by all six feeds}
+\entry{03}{What the source adapters collect}
+\entry{04}{Scheduling requests and handling failures}
+\entry{05}{Delivery through SQLite and Kafka}
+\groupname{Apache Spark and Java}
+\entry{06}{How Spark executes a streaming query}
+\entry{07}{Validating the raw Kafka record}
+\entry{08}{Event time, delay and watermarks}
+\entry{09}{State, checkpoints and recovery}
+\groupname{PySpark analytics}
+\entry{10}{How Python builds the Spark plan}
+\entry{11}{Counting events and preserving evidence}
+\entry{12}{Scoring an activity burst}
+\entry{13}{Measuring growth with sliding windows}
+\entry{14}{Matching a project across providers}
+\groupname{Evidence and verification}
+\entry{15}{How an alert reaches a reviewer}
+\entry{16}{What the captured data shows}
+\entry{17}{Running and testing the pipeline}
+\entry{18}{Engineering limits and next steps}
+\entry{19}{Source guide and technical references}
+\endgroup
+\note{Where to start}{For the Java implementation, begin on page~\pageref{02}. For the difference between Spark and PySpark, read Chapters 06 and 10 together. Chapter 12 works through the alert on the cover.}
+\src{Select a chapter title to jump to it. Code excerpts use the repository version examined for this report. Times are UTC. Labels distinguish observed data, controlled tests and illustrative examples.}
+
+
+% 01 | Architecture
+\startpage{01}{System design}{From a public feed to a decision}
+{A provider ID identifies a publication, a Kafka partition and offset locate a message, and a feature ID identifies an analytical result. Keeping these identifiers separate makes a decision traceable.}
+
+\begin{tikzpicture}
+ \foreach \y/\num/\job/\desc/\dest in {
+  84/1/Java collector/Fetch and queue/SQLite outbox,
+  56/2/Java on Spark/Validate and deduplicate/Parquet archives,
+  28/3/PySpark/Group and match/PostgreSQL tables,
+  0/4/Python workers/Verify evidence/Review or monitor}{
+  \fill[wash] (0,\y)--++(161,0)--++(0,14)--++(-161,0)--cycle;
+  \node[font=\sffamily\bfseries\large,text=accent] at (6,\y+7){\num};
+  \node[anchor=west,font=\sffamily\bfseries\small] at (12,\y+7){\job};
+  \node[anchor=west] at (54,\y+7){\desc};
+  \draw[axis] (113,\y+3)--(113,\y+11);
+  \node[anchor=west] at (116,\y+7){\dest};
+ }
+ \foreach \y/\name in {84/data.raw,56/data.cleaned,28/events.detected}{
+  \draw[flow] (17,\y)--++(0,-13);
+  \node[anchor=west,font=\ttfamily\small] at (21,\y-7){\name};
+ }
+ \node[anchor=west,text=muted] at (76,77){Kafka carries the original JSON};
+ \node[anchor=west,text=muted] at (76,49){Valid records retain raw offsets};
+ \node[anchor=west,text=muted] at (76,21){Only alerts enter investigation};
+\end{tikzpicture}
+\capline{\strong{Figure 1}\quad The main path. PySpark also publishes summaries and project pairs to \C{data.features}. Java Spark sends quality notices to separate topics.}
+
+\sub{Follow one story through the pipeline}
+At 17:21:09, Hacker News published story \C{51040254}. At 17:50:05, the collector recorded it with the ID \C{hacker_news:51040254}. A title match on the word \emph{AI} gave the story the technology label \C{machine-learning}. The label became its Kafka key on \C{data.raw}.
+
+The normalization job retained partition 2 and offset 127 in the cleaned record. PySpark grouped the story with 17 Hub publications by their publication times. The resulting alert referenced the story, one model and one dataset. Those references let a reviewer retrieve original titles and links even after aggregation.
+
+\note{Why the story matters}{Without it, 17 publications would still clear the volume threshold of eight. All 17 would come from one provider, so this window would fail the two-provider rule.}
+\src{Implementation\quad \C{compose.yaml}, \C{agents/kafka_init.py} and \C{agents/worker.py}.\\
+Evidence\quad \C{output/devsignal-snapshot.json} and the 17:21 decision in \C{output/phase1-replay.json}.}
+
+% 02 | Event representation
+\startpage{02}{The Java collector}{The event shared by all six feeds}
+{A software release, a technical question and a model upload share nine fields. Each provider keeps its own details in a nested JSON object.}
+
+\codehead{Event.java\quad Lines 7--17}
+\begin{lstlisting}[language=Java]
+record Event(
+        @JsonProperty("event_id") String id,
+        String source,
+        String topic,
+        @JsonProperty("event_time") String eventTime,
+        @JsonProperty("ingested_at") String ingestedAt,
+        String title,
+        String url,
+        List<String> tags,
+        JsonNode payload) {
+}
+\end{lstlisting}
+\sub{What Java generates}
+A \C{record} declares a data carrier. Java supplies the constructor, accessors such as \C{event.id()}, and value-based equality and hashing.\refno{1} The component references are final. A mutable JSON tree can still change through another reference, so the adapters finish constructing the payload before they hand it to the queue.
+
+Jackson uses \C{@JsonProperty} to translate Java names such as \C{eventTime} into the JSON names Spark expects. The mapper rejects missing or null constructor properties on snapshot import. A nonempty but malformed timestamp can still reach the normalizer, which parses and checks its value.
+
+\sub{Reading a captured GitHub issue}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{32mm}L{43mm}Y@{}}
+\tabtop
+\thd{Field} & \thd{Value} & \thd{Purpose} \Trow
+\C{event_id} & \C{github:7252319324} & Identifies the item across repeated polls. \Trow
+\C{source}, \C{topic} & \C{github}, \C{go} & Name the provider and technology separately. \Trow
+\C{event_time} & 17:40:03 UTC & Places the issue in a time window. \Trow
+\C{ingested_at} & 17:50:02 UTC & Shows a first capture delay of 599 seconds. \Trow
+\C{payload} & \C{golang/go}, issue 84346 & Links the project and local issue number. \tabend
+\end{tabularx}\par}
+GitHub issue numbers repeat across repositories. The item ID avoids that ambiguity.
+\src{Code\quad \C{Event.java}, \C{Sources.java} lines 152--161, \C{GitHub.java} method \C{fetch}, and \C{Collector.java} lines 30--41. The example uses the first capture on 24 December 2026.}
+
+% 03 | Adapters
+\startpage{03}{The Java collector}{What the source adapters collect}
+{Each adapter chooses an ID, checks required fields and parses publication time. The payload keeps the details a reviewer will need to interpret the event.}
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{29mm}L{26mm}Y@{}}
+\tabtop
+\thd{Provider} & \thd{Default wait} & \thd{Request and interpretation} \Trow
+GitHub & 450 s without a token & Fetch up to 30 items per configured repository. The presence of a non-null \C{pull_request} distinguishes a pull request from an issue. Keep state, labels, comments and reactions. \Trow
+Hacker News & 60 s & Take up to 25 unseen IDs from the new stories list. Fetch details concurrently and discard deleted or dead entries. Keep the discussion link and score. \Trow
+Stack Overflow & 600 s & Request up to 50 questions created since roughly four hours ago. Keep tags, answer status, views and score. Respect quota and backoff fields. \Trow
+DEV & 120 s & Read up to 100 latest articles. Keep tags, language, reading time, canonical URL and engagement fields when supplied. \Trow
+Hugging Face & 60 s & Read up to 100 recent models and 100 datasets. Include the kind in the ID. Keep available task, license, library and repository metadata. \Trow
+PyPI & 120 s & Parse the RSS feed with Jsoup. Normalize the distribution name and combine it with the version. Preserve the summary and publication time. \tabend
+\end{tabularx}\par}
+\capline{Waits begin after a poll finishes. GitHub's unauthenticated minimum is 75 seconds times six default repositories. With a token the default drops to 60 seconds.}
+
+\sub{How an item gets a technology label}
+For DEV, Hacker News and Stack Overflow, \C{Sources.classify} lowercases the tags and looks for exact matches in a fixed priority order. Only when none match does it search the title for whole words. It skips plain \emph{go} in a title to avoid treating an ordinary verb as a programming language. Aliases map \C{pyspark} to \C{spark} and \C{golang} to \C{go}.
+
+GitHub uses its repository configuration. Hub records use \C{machine-learning}, and PyPI releases use \C{python}. Unmatched items from the classifier enter \C{general}.
+
+\note{What the counts measure}{Once the outbox knows an ID, later scores or downloads do not create new events. A latest-page poll can miss publications between requests. Treat these observations as a sample of new items.}
+\src{Code\quad \C{Sources.java} lines 52--161, \C{GitHub.java} lines 22--134, \C{Publications.java} lines 41--134 and the feed list in \C{Collector.main}.}
+
+
+% 04 | Java concurrency
+\startpage{04}{The Java collector}{Scheduling requests and handling failures}
+{The collector polls slow and fast providers independently. When one API asks for a longer pause, the other feeds and Kafka delivery can continue.}
+
+\sub{Three ways to start the same JAR}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{33mm}Y@{}}
+\tabtop
+\thd{Arguments} & \thd{What \C{Collector.main} does} \Trow
+None & Starts a scheduler with seven threads for six feeds and delivery. A separate five-thread pool fetches Hacker News item details. \Trow
+\C{--snapshot} & Calls each feed once, passing \C{id -> false} so the adapter treats IDs as unseen. Sorts the combined events by publication time and writes JSON to standard output. An empty capture raises an error. \Trow
+\C{--enqueue} & Reads an array from standard input, inserts unseen events into the SQLite outbox and exits. The running collector publishes the pending rows. \tabend
+\end{tabularx}\par}
+
+\codehead{Collector.schedulePoll\quad Excerpt from lines 141--161}
+\begin{lstlisting}[language=Java]
+var result = feed.source().fetch(outbox::known);
+int queued = outbox.enqueue(result.events());
+LOG.info(feed.name() + " queued " + queued + " events");
+next = Math.max(next, result.backoff());
+\end{lstlisting}
+
+\strong{How the callback works.} A \C{Feed} holds its name, wait interval and a \C{Source} function. A method reference such as \C{github::fetch} supplies that function. The second reference, \C{outbox::known}, acts as a \C{Predicate<String>}. An adapter calls it with an ID to find out whether the collector has seen that item.
+
+\strong{How a retry works.} The variable \C{next} starts at the feed's interval. Suppose a 60-second feed asks for 180 seconds of backoff. The maximum is 180, so the scheduler waits three minutes after the request finishes. A separate exception branch handles HTTP retry delays. The code schedules the next call at the end of the current one, preventing simultaneous polls of that feed.\refno{2}
+
+\strong{Why Java fits this step.} The JDK's HTTP client and executors let the collector manage network requests, timeouts and scheduling in a single process. The compiler checks that each adapter returns a \C{Sources.Poll}. The JSON checks still matter because an external API can change its response independently of the Java types.
+
+\sub{What happens on interruption}
+The shutdown hook signals a latch. The main thread stops scheduling, waits briefly for active work and closes the producer. The interruption handlers restore the thread's interrupted flag. Unsent rows remain in the outbox for a later attempt.
+\src{Code\quad \C{Collector.java} lines 34--182, \C{Sources.retryAfter} and \C{Publications.huggingFace}.}
+
+% 05 | Durability
+\startpage{05}{The Java collector}{Delivery through SQLite and Kafka}
+{SQLite holds observations until Kafka acknowledges them. This lets collection continue through a temporary broker outage.}
+
+\sub{What the collector commits first}
+\C{Outbox.enqueue} starts a SQLite transaction, binds each ID, topic and serialized event to a prepared statement, then commits the group. A serialization or SQL failure rolls back that group. The primary key on \C{event_id} makes \C{INSERT OR IGNORE} preserve the first stored observation even when two polls report the same item.
+
+The outbox uses write-ahead logging. Its synchronized methods serialize access to one connection across scheduler threads. \C{pending()} reads up to 500 undelivered rows in insertion order. Network waits occur outside that database method.
+
+\codehead{Collector.deliver\quad Producer call reflowed from lines 163--175}
+\begin{lstlisting}[language=Java]
+for (var event : outbox.pending()) {
+    producer.send(new ProducerRecord<>(
+        "data.raw", event.topic(), event.body())).get();
+    outbox.delivered(event.id());
+}
+\end{lstlisting}
+\C{data.raw} names the Kafka topic. The technology label is the key and the serialized event is the value. Calling \C{get()} waits for the broker's acknowledgement before the local update. A delivery run starts three seconds after the preceding run ends. This serial wait limits throughput.
+
+\sub{What a restart can repeat}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{55mm}Y@{}}
+\tabtop
+\thd{Failure point} & \thd{What the next run sees} \Trow
+Before the SQLite commit & No durable row. Recovery depends on seeing the publication in a future poll or snapshot. \Trow
+After commit, before a confirmed send & A pending row. The next run retries it, including when the previous acknowledgement was lost. \Trow
+\hi{After acknowledgement, before the local update} & \strong{Possible duplicate.} Kafka has the message while SQLite still lists the row as pending. \Trow
+After the delivered flag is set & The row stays available for ID checks and leaves the pending query. Retained bodies consume disk. \tabend
+\end{tabularx}\par}
+Producer idempotence limits duplicates from internal retries.\refno{3} A new application send after a crash can still repeat the event. Java Spark uses the same event ID to recognize it.
+\src{Code\quad \C{Outbox.java} lines 13--91 and \C{Collector.java} lines 100--110 and 163--175. The producer uses \C{acks=all}. The single local broker holds only one replica.}
+
+% 06 | The engine
+\startpage{06}{Apache Spark and Java}{How Spark executes a streaming query}
+{Apache Spark is the processing engine. Structured Streaming lets the developer describe a continuously growing table using the same column operations that work on a finite dataset. Spark updates the result as new rows arrive.\refno{4, 5}}
+
+\sub{From a Java expression to scheduled work}
+\codehead{Normalize.main\quad Reading Kafka in lines 30--34}
+\begin{lstlisting}[language=Java]
+Dataset<Row> raw = spark.readStream().format("kafka")
+        .option("kafka.bootstrap.servers", BROKER)
+        .option("subscribe", "data.raw")
+        .option("startingOffsets", "earliest")
+        .option("maxOffsetsPerTrigger", 3000).load();
+\end{lstlisting}
+
+\strong{Build the plan.} A \C{SparkSession} provides access to Spark SQL. In Java, a DataFrame has the type \C{Dataset<Row>}. A row has named, typed columns. Here the source supplies a binary key and value plus metadata such as partition and offset. Calling \C{select} or \C{filter} adds an operation to a plan. Calling \C{start()} on the streaming writer begins execution.
+
+\strong{Run a micro-batch.} The driver coordinates the query. It selects a range of source offsets, plans work and schedules tasks on partitions of the data. Each trigger can bring in up to 3,000 Kafka offsets per query. The ten-second processing trigger is a target interval. A slow write can delay the next batch.
+
+\strong{Move related rows together.} Parsing a single message is local work. Grouping records by technology and window needs rows for the same key to meet. Spark can redistribute them in a shuffle, then retain partial results in a state store until the window closes.
+
+\sub{How the local configuration affects execution}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{49mm}Y@{}}
+\tabtop
+\thd{Configuration} & \thd{Meaning in DevSignal} \Trow
+\C{--master local[2]} & Each Spark application runs locally with two worker threads. A cluster would distribute tasks across executor processes.\refno{6} \Trow
+\C{--driver-memory 1g} & Each application requests a 1 GB driver heap. Large driver-side collections compete for local resources. \Trow
+Four shuffle partitions & The default for SQL shuffles here. Kafka has three partitions per topic. These settings govern different stages. \tabend
+\end{tabularx}\par}
+\strong{Why use Spark here?} An unfinished window can span many batches. Spark maintains that partial result and can restore it from a checkpoint. The application can express the grouping rule without writing its own recovery loop for every group.
+\src{Code\quad \C{spark/Dockerfile}, \C{Normalize.java} lines 21--40 and \C{spark/analytics.py} lines 241 onward. Both sessions set SQL time to UTC. The two applications have independent drivers.}
+
+% 07 | Validation
+\startpage{07}{Apache Spark and Java}{Validating the raw Kafka record}
+{The Java normalizer separates bad input from delayed input. It preserves an original record for investigation while allowing valid observations to reach PySpark.}
+
+\sub{Decoding the event envelope}
+\C{from_json} decodes the value against the declared schema. A separate expression extracts the nested payload as \C{payload_json}, preserving provider-specific fields. The query flattens the envelope, retains the raw partition and offset, and calls \C{try_to_timestamp} on each clock. An unparseable timestamp becomes null.
+
+\codehead{Normalize.java\quad Key expressions selected from lines 42--51}
+\begin{lstlisting}[language=Java]
+from_json(col("value").cast("string"), EVENT).alias("item")
+get_json_object(col("value").cast("string"), "$.payload")
+    .alias("payload_json")
+\end{lstlisting}
+
+\sub{Why a record can fail}
+A SQL \C{CASE} expression reports the first failed rule. The order matters when a message has several problems. An invalid source, for instance, takes precedence over a missing title.
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{49mm}Y@{}}
+\tabtop
+\thd{Checks in evaluation order} & \thd{Rule enforced by the normalizer} \Trow
+Source and identity & The source must belong to the six allowed names. The ID must begin with that source and a colon, with a suffix present. \Trow
+Kafka key and content & The key must equal a nonblank technology label. Both title and URL need nonblank text. \Trow
+Payload and type & The payload text must begin with an opening brace. The kind must be allowed for GitHub, Hub, DEV and PyPI. The two other sources use a single implicit kind downstream. \Trow
+Clock checks & Both timestamps must parse. Publication may lead capture by at most five minutes, and capture may lead processing time by at most five minutes. \tabend
+\end{tabularx}\par}
+
+\sub{How to investigate a rejection}
+For a key of \C{python} and a topic of \C{go}, the first failure on an otherwise valid row is \C{invalid_key}. The \C{data.deadletter} message includes the reason, partition and offset. It also carries Base64 input for rejected bodies up to 32 KiB. For larger bodies use the raw Parquet archive. A valid but delayed row takes a separate route.
+\src{Code\quad \C{spark/java/src/main/java/devsignal/Normalize.java} lines 15--19 and 42--93. The quality message key has the form \C{data.raw:partition:offset}.}
+
+% 08 | Time
+\startpage{08}{Apache Spark and Java}{Event time, delay and watermarks}
+{Event time records publication, ingestion time records capture, and processing time records when Spark runs the query. Each clock answers a different question about a delay.}
+
+\sub{Two events with the same publication time}
+\begin{tikzpicture}
+ \foreach \x/\stamp in {35/12:00,65/12:10,95/12:20,125/12:30,155/12:40}{
+   \draw[axis] (\x,6)--(\x,37);
+   \node[below,text=muted] at (\x,6){\stamp};
+ }
+ \draw[muted,dashed,thick] (125,6)--(125,40);
+ \node[above,font=\sffamily\bfseries\small] at (125,40){30-minute threshold};
+ \node[anchor=west,inner sep=0pt] at (0,31){On time};
+ \node[anchor=west,inner sep=0pt,text=accent,font=\sffamily\bfseries\small] at (0,16){Delayed};
+ \draw[ink,line width=1.6pt] (35,31)--(59,31);
+ \fill[ink] (59,31) circle(1.35);
+ \node[right] at (61,31){8 min};
+ \draw[accent,line width=1.7pt,densely dashed] (35,16)--(149,16);
+ \fill[accent] (147.6,14.6) rectangle (150.4,17.4);
+ \node[above,text=accent,font=\sffamily\bfseries\small] at (147,18){38 min};
+\end{tikzpicture}
+\capline{\strong{Figure 2}\quad Illustrative capture times. Both items were published at noon. The solid line ends at 12:08. The dashed line ends at 12:38, eight minutes past the notice threshold.}
+
+\sub{When the collector sees an old publication}
+The Java quality query compares fields within a record. A delay \emph{greater than} 30 minutes creates a \C{data.late} notice. Exactly 30 minutes does not. A valid 38-minute-old record remains eligible for cleaning. Early in a backfill, its analytical window may still be open.
+
+\sub{When Spark can finish a window}
+A watermark estimates how far a query has progressed in event time. For the activity query, Spark uses the greatest publication time observed so far minus the 30-minute allowance. The resulting boundary takes effect as micro-batches progress.\refno{5}
+
+In the recorded replay, the latest event was at 18:06:03, giving a boundary of 17:36:03. Spark could finalize the interval from 17:33 up to 17:36. The next one ends at 17:39 and remains open. Waiting ten more minutes without newer publications cannot advance the event-time maximum.
+
+\note{Two different measurements}{A notice counts capture delay. A state-store drop counts work discarded by a particular Spark operator after its watermark advances. A single late event can affect multiple sliding windows, so operator drop counts cannot be interpreted as a count of distinct lost publications.}
+\src{Code\quad \C{Normalize.java} lines 72--93 and \C{analytics.py} methods \C{main} and \C{Progress.onQueryProgress}. The replay boundary comes from \C{output/phase1-replay.json}.}
+
+% 09 | Spark state
+\startpage{09}{Apache Spark and Java}{State, checkpoints and recovery}
+{Spark needs a memory of recent IDs to suppress duplicate events. It also needs a durable record of progress so a restarted application can resume processing.}
+
+\codehead{Normalize.java\quad The cleaned stream in lines 90--93}
+\begin{lstlisting}[language=Java]
+Dataset<Row> clean = parsed.filter(col("reason").isNull())
+        .drop("kafka_key", "raw_value", "reason")
+        .withWatermark("ingested_at", "2 hours")
+        .dropDuplicatesWithinWatermark(new String[]{"event_id"});
+\end{lstlisting}
+\strong{Why ingestion time here?} A release published yesterday can arrive in today's backfill. For duplicate suppression, the useful question is whether the same stable ID appeared in recent captures. The two-hour allowance lets Spark discard old state as ingestion time advances. Once state expires, an ID can appear again.\refno{5}
+
+\sub{Three queries read the same raw topic}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{30mm}L{49mm}Y@{}}
+\tabtop
+\thd{Checkpoint} & \thd{Destination} & \thd{What it protects} \Trow
+\C{raw} & \C{/data/lake/raw} & The archive stores original Kafka rows, including invalid records. \Trow
+\C{quality-v1} & \C{data.deadletter} and \C{data.late} & The quality query records failures and capture delays independently. \Trow
+\C{clean} & Clean Parquet batches and \C{data.cleaned} & Validates and suppresses repeat IDs within the watermark horizon. \tabend
+\end{tabularx}\par}
+The directories under \C{/data/checkpoints} store query progress and applicable state. Parquet files store data for inspection. A new query requests the earliest retained offsets. A resumed query follows its checkpoint. The three queries can be at different offsets.
+
+\sub{Why the clean batch is written twice}
+\C{Normalize.publish} persists the micro-batch for reuse, skips empty batches, then overwrites the path \C{/data/lake/cleaned/batch_id=<id>} before publishing to Kafka. The investigator can retrieve committed evidence when it sees an alert. The \C{finally} block releases cached rows even if a write fails.
+
+A retried batch can reuse its directory and send another Kafka message. Batch numbers belong to one checkpoint history. Reusing an archive path with a fresh checkpoint risks overwriting earlier batches. A rebuild should isolate both locations.
+\src{Code\quad \C{Normalize.java} lines 36--40, 73--108 and 110--124. The investigator checks for a \C{_SUCCESS} marker in each committed directory before reading its Parquet files.}
+
+
+% 10 | PySpark
+\startpage{10}{PySpark analytics}{How Python builds the Spark plan}
+{PySpark is Spark's Python API. DevSignal uses Python to describe column operations that Spark can execute on the Java Virtual Machine (JVM). Other Python functions handle the smaller results after each micro-batch finishes.}
+
+\sub{Read the Java output as a streaming DataFrame}
+\codehead{analytics.py\quad Selected transformations from main}
+\begin{lstlisting}[language=Python]
+.select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("item"))
+.select("item.*")
+.withColumn("event_time", F.try_to_timestamp("event_time"))
+.filter(F.col("source").isin(*KINDS) & F.col("event_id").isNotNull()
+        & F.col("event_time").isNotNull())
+.withWatermark("event_time", "30 minutes")
+\end{lstlisting}
+\C{F} is the alias for \C{pyspark.sql.functions}. An expression like \C{F.col("value")} refers to a column in the plan. Spark decodes JSON, expands the nested item into fields, parses the publication time and checks for recognized sources and usable IDs. The operator \C{&} combines column conditions for each row.
+
+The schema selects fields for analytics. In particular, \C{payload_json} is now a string. The original title and Kafka coordinates remain available from the clean archive even though this DataFrame leaves them out.
+
+\sub{Three ways to use the same input}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{46mm}L{40mm}Y@{}}
+\tabtop
+\thd{Query and checkpoint} & \thd{Spark operation} & \thd{Python batch handler} \Trow
+\C{features-3min-v2} & \C{aggregate} groups three-minute intervals & \C{publish} builds activity features, checks history and emits alerts. \Trow
+\C{rolling-v1} & \C{rolling} combines three window widths & \C{publish_rolling} writes distinct counts to PostgreSQL. \Trow
+\C{project-matches-v1} & \C{project_matches} joins two event streams & \C{publish_matches} stores matched pairs and checks for release follow-ups. \tabend
+\end{tabularx}\par}
+
+\sub{Where regular Python takes over}
+Each query uses append mode and a \C{foreachBatch} callback. Spark handles filtering, grouping and joining. The callback can iterate over output rows on the driver, run ordinary Python logic and use \C{psycopg} for SQL. The activity handler sorts the summaries in memory. This is a scaling limit when a large backfill closes many windows at once.
+\src{Code\quad \C{spark/analytics.py} lines 13--41, 59--103, 137--171 and 241 onward. The \C{v2} checkpoint name preserves existing state. The current activity feature uses schema version 3.}
+
+% 11 | Aggregation
+\startpage{11}{PySpark analytics}{Counting events and preserving evidence}
+{A three-minute tumbling window assigns each publication to a single UTC interval. The start belongs to the window and the end belongs to the next one. A story at 17:24:00 therefore falls outside the interval beginning at 17:21:00.}
+
+\sub{How the count is constructed}
+\codehead{analytics.aggregate\quad Expressions generated for each kind}
+\begin{lstlisting}[language=Python]
+evidence = F.struct("event_id", "source", "url", F.lit(name).alias("kind"))
+buckets.extend([
+    F.size(F.collect_set(F.when(belongs, F.col("event_id")))).alias(name),
+    F.min(F.when(belongs, evidence)).alias(f"{name}_ref"),
+])
+\end{lstlisting}
+
+\strong{Select a kind.} The loop builds expressions for eight kinds across six providers. GitHub splits into issues and pull requests. Hugging Face splits into models and datasets. A single-kind source can be identified from its name even on older rows missing a kind.
+
+\strong{Count distinct IDs.} For matching rows, \C{when} returns the event ID. For the rest it returns null. The set aggregates unique non-null values, and \C{size} returns their count. An identical model message received twice contributes one model in that group.
+
+\strong{Keep a reference.} Taking the minimum structure chooses one reference per present kind, ordered first by event ID. This is a reproducible selection. It need not be the earliest publication or the most influential one.
+
+\sub{Reconstructing the 17:21 feature}
+{\tbl\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\tabtop
+\thd{Provider and kind} & \thd{Distinct IDs} & \thd{References} & \thd{Provider subtotal} \Trow
+Hugging Face models & 14 & 1 & \\
+Hugging Face datasets & 3 & 1 & 17 \Trow
+Hacker News stories & 1 & 1 & 1 \Trow
+\thd{Window total} & \thd{18} & \thd{3} & \thd{2 providers} \tabend
+\end{tabularx}\par}
+The \C{summarize} function adds kind counts within each provider and counts providers with positive totals. It also records the maximum capture delay, here 1,742 seconds. The three references support inspection. Recomputing the full total requires all qualifying records.
+
+The handler publishes \C{general} summaries to \C{data.features} but skips their database and alert logic. This keeps uncategorized items out of technology baselines.
+\src{Code\quad \C{analytics.py} lines 43--56 and 104--121. Data\quad \C{output/phase1-replay.json}, first decision. The feature key combines topic, window start and duration.}
+
+% 12 | Scoring
+\startpage{12}{PySpark analytics}{Scoring an activity burst}
+{The detector asks whether the current count is high for this technology. It compares the window with previous observations of the same duration and excludes the current window from its own baseline.}
+
+\sub{The initial gate and the cold start}
+A candidate needs at least eight events and two providers by default. For each classified topic, \C{publish} selects the preceding hour of recorded three-minute windows. Up to 20 observations fit. It leaves gaps unfilled because a missing row may reflect a collection outage. Sorting the finalized rows oldest first lets later windows use earlier rows in the same transaction.
+
+The status \C{insufficient_history} means there were fewer than ten earlier observations. A candidate can still trigger an alert with a null score. With ten or more observations, the score must also reach the configured threshold, 3 by default.
+
+\codehead{detection.py\quad Computing the score from earlier counts}
+\begin{lstlisting}[language=Python]
+center = median(values)
+mad = median(abs(value - center) for value in values)
+scale = max(1, sqrt(center), 1.4826 * mad)
+score = (feature["events"] - center) / scale
+\end{lstlisting}
+The median gives a typical count. The median absolute deviation (MAD) describes how far counts usually fall from that center. The square-root term sets a floor related to the count level, and the constant 1 keeps the denominator positive even for a flat baseline.
+
+\sub{Worked example from the replay}
+For the 17:21 machine-learning alert, the preceding 17 observations had a median of 4 and a MAD of 1. The observed count was 18 across two providers.
+\[
+ \begin{aligned}
+ \text{scale} &= \max(1,\sqrt{4},1.4826\times1)=2,\\
+ \text{score} &= (18-4)/2 = \textcolor{accent}{\mathbf{7.0}}.
+ \end{aligned}
+\]
+The count passed both gates. The score measures distance above a baseline. A score of seven gives no probability that a software incident has occurred.
+
+\note{A second diagnostic}{The detector computes Pearson correlations for pairs of providers with at least ten shared observations and variation on both sides. Correlation describes co-movement. It does not affect the alert decision.}
+\src{Code\quad \C{spark/detection.py} function \C{detect} and \C{analytics.py} function \C{publish}. Settings\quad \C{ALERT_MIN_EVENTS} and \C{ANOMALY_THRESHOLD} in \C{compose.yaml}.}
+
+% 13 | Sliding windows
+\startpage{13}{PySpark analytics}{Measuring growth with sliding windows}
+{A sliding window moves by a shorter step than its width. This gives frequent updates, but adjacent results share many of the same publications. DevSignal compares separate periods when it calculates growth.}
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{27mm}L{25mm}Yrr@{}}
+\tabtop
+\thd{Width} & \thd{Step} & \thd{Overlap with next window} & \thd{Windows per event} & \thd{Replay rows} \Trow
+5 min & 1 min & 4 min & 5 & 840 \Trow
+15 min & 5 min & 10 min & 3 & 419 \Trow
+60 min & 15 min & 45 min & 4 & 353 \tabend
+\end{tabularx}\par}
+\C{rolling} builds three grouped DataFrames, counts distinct event IDs and sources, adds the width and combines the rows by column name. It excludes \C{general}. The 1,612 rows in PostgreSQL are summaries of overlapping intervals. Summing their counts would count a single event repeatedly.
+
+\sub{Which five minutes should be compared?}
+\begin{tikzpicture}
+ \foreach \x/\labeltime in {43/17:26,98/17:31,153/17:36}{
+  \draw[axis] (\x,5)--(\x,43);
+  \node[below,text=muted] at (\x,5){\labeltime};
+ }
+ \foreach \y/\name in {36/Current,24/One step back,12/Comparison}{
+  \node[anchor=west,inner sep=0pt] at (0,\y){\name};
+ }
+ \fill[ink] (98,32) rectangle (153,40);
+ \node[text=white] at (125.5,36){25 observations};
+ \draw[muted,dashed,thick] (87,20) rectangle (142,28);
+ \node at (114.5,24){4 min shared};
+ \fill[accent] (43,8) rectangle (98,16);
+ \node[text=white] at (70.5,12){17 observations};
+\end{tikzpicture}
+\capline{\strong{Figure 3}\quad Machine-learning activity on 24 December. The dashed interval starts at 17:30. The comparison starts at 17:26, one full window width before the current interval.}
+
+\sub{How PostgreSQL calculates the percentage}
+The \C{activity_growth} view joins each row to the same topic and width, moving the start back by the full width. The replay's five-minute result is
+\[
+ \text{growth}=\frac{25-17}{17}\times100=\textcolor{accent}{\mathbf{47.06\%}}.
+\]
+A left join preserves the current row if the previous period is missing. \C{NULLIF} also prevents division by zero. Both cases produce a null percentage. A sudden rise can reflect a provider backfill, so check feed coverage before interpreting it as a trend.
+\src{Code\quad \C{analytics.py} lines 124--149 and the \C{activity_growth} view in \C{initialize}. Evidence\quad \C{growth_examples} and \C{rolling_windows} in \C{output/phase1-replay.json}.}
+
+% 14 | Join
+\startpage{14}{PySpark analytics}{Matching a project across providers}
+{A GitHub issue and an article may concern the same project even when the collector assigns different technology labels. The project join uses exact identifiers and publication times to find those pairs.}
+
+\sub{How the two sides acquire a project key}
+The mapping defines ten projects. For example, the GitHub repository \C{pytorch/pytorch} and the PyPI distribution \C{torch} both resolve to \C{pytorch}. A language label alone is too broad to imply a package match.
+
+\strong{Anchors} come from recognized PyPI releases and GitHub issues or pull requests. \strong{Signals} come from GitHub issues, exact DEV or Stack Overflow tags, Hub library names or GitHub repository links on Hacker News. A tag array can produce several project keys. Removing duplicates before \C{explode} avoids counting repeated aliases twice.
+
+\codehead{projects.py\quad Inner join condition in project\_matches}
+\begin{lstlisting}[language=SQL]
+a.project = s.project AND a.anchor.source <> s.signal.source
+AND s.signal_time >= a.anchor_time
+AND s.signal_time < a.anchor_time + INTERVAL {MATCH_MINUTES} MINUTES
+\end{lstlisting}
+Python interpolates 60 for \C{MATCH_MINUTES}. A simultaneous signal qualifies. One exactly an hour later does not. Spark retains state on both sides so a signal can arrive first while the relevant event times are still eligible.\refno{5}
+
+\sub{Observed match for the Go project}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{25mm}L{42mm}Y@{}}
+\tabtop
+\thd{UTC} & \thd{Item} & \thd{Evidence for the key} \Trow
+17:40:03 & \C{github:7252319324} & Issue 84346 uses repository \C{golang/go}. \Trow
+18:00:00 & \C{devto:5356058} & The article has a \C{go} tag alongside \C{typescript}, which won the primary topic classification. \tabend
+\end{tabularx}\par}
+The gap is 1,197 seconds. This pair belongs in \C{project_matches}. It does not trigger a release investigation because the anchor is an issue.
+
+\note{Separate controlled test}{A synthetic Transformers release at 18:10 and GitHub issue at 18:14 produced a 240-second match. Only a PyPI release followed by a GitHub issue or Stack Overflow question triggers \C{release_followup}. Version impact still requires review.}
+\src{Code\quad \C{spark/projects.py} lines 7--84 and \C{analytics.publish_matches}. Evidence\quad \C{output/phase1-replay.json} and \C{output/phase1-controlled-release.json}.}
+
+
+% 15 | Python review workflow
+\startpage{15}{Evidence and verification}{How an alert reaches a reviewer}
+{PySpark produces a signal. Five ordinary Python workers examine the records behind it. The Analytics worker runs a forecasting model independently of the Spark application that computed the event counts.}
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{28mm}Y@{}}
+\tabtop
+\thd{Worker} & \thd{Responsibility and output} \Trow
+Observer & Stores one request per alert ID in PostgreSQL and publishes it to \C{agents.requests}. The alert ID links the investigation stages. \Trow
+Investigator & Retrieves recent activity and looks up the referenced publications in committed Parquet files. It records missing evidence and sends its result to \C{agents.results}. \Trow
+Analytics & Calculates relevant publication or repository breakdowns and checks whether the history can support an hourly forecast. \Trow
+Critic & Checks IDs, timestamps, topics, source coverage, totals and concentration. It checks the forecast against a simple baseline when available. \Trow
+Decision & Combines the checks into a recommendation and publishes it to \C{decisions}. A recommendation does not execute an external action. \tabend
+\end{tabularx}\par}
+
+\sub{Why the replay produced no forecast}
+The model uses a standardized set of recent counts and a Poisson regression to estimate the next full hour starting at the next three-minute boundary. Training uses up to 14 days and preserves the delay between observed input and the forecast period. A chronological holdout compares mean absolute error against repeating the last observed hourly count.
+
+At least 24 training hours, six holdout hours and five active training hours are required. In the 17:21 case only two of 83 training hours had activity. The worker returned \C{insufficient_history}. Forecasting fills missing grid positions with zeros, whereas the burst detector compares only recorded windows. Feed outages can affect the two calculations differently.
+
+\sub{Why the score of seven led to review}
+The investigator verified all three references. The critic flagged the unavailable forecast and the concentration of 17 out of 18 items at one source, above its 90\% limit. The worker recommended \hi{human~review}.
+
+The decision policy assigns 0.2 for incomplete evidence or inconsistent totals, 0.5 for other failed checks, and 0.9 when every check passes. Only 0.9 recommends monitoring the next hour. These are rule-based levels, so 0.5 cannot be read as a 50\% chance of an incident.
+\src{Code\quad \C{agents/worker.py}, \C{agents/forecast.py} and \C{agents/review.py}. Data\quad \C{analysis.forecast} and \C{critique.flags} in the 17:21 decision of \C{output/phase1-replay.json}.}
+
+% 16 | Replay profile
+\startpage{16}{Evidence and verification}{What the captured data shows}
+{Three snapshots contained 610 rows each. Keeping the first observation of each ID added 610, then 206, then 203 unique items. The 1,830 input rows therefore contained 1,019 distinct publications and 811 repeats.}
+
+\sub{How many publications were already over 30 minutes old?}
+% Both counts come from the same first-seen set. Full bars span all IDs.
+\begin{tikzpicture}
+ \node[anchor=west,inner sep=0pt,font=\sffamily\bfseries\small] at (0,65){Provider};
+ \node[anchor=west,inner sep=0pt,font=\sffamily\bfseries\small] at (34,65){First observations};
+ \node[anchor=east,inner sep=0pt,font=\sffamily\bfseries\small] at (133,65){All};
+ \node[anchor=east,inner sep=0pt,font=\sffamily\bfseries\small,text=accent] at (161,65){Delayed};
+ \foreach \y/\lab/\alln/\late in {
+ 55/PyPI/300/100,45/Hugging Face/290/63,35/DEV/204/0,25/GitHub/180/176,15/Hacker News/40/3,5/Stack Overflow/5/4}{
+  \node[anchor=west,inner sep=0pt] at (0,\y){\lab};
+  \fill[rulegray] (34,\y-2.4) rectangle ({34+.28*\alln},\y+2.4);
+  \fill[accent] (34,\y-2.4) rectangle ({34+.28*\late},\y+2.4);
+  \node[anchor=east,inner sep=0pt] at (133,\y){\alln};
+  \node[anchor=east,inner sep=0pt,text=accent,font=\sffamily\bfseries\small] at (161,\y){\late};
+ }
+\end{tikzpicture}
+\capline{\strong{Figure 4}\quad The full bar measures distinct IDs. The dark segment and right-hand column show the delayed subset. Across all feeds, 346 of 1,019 publications (34.0\%) exceeded 30 minutes at first capture.}
+
+GitHub supplied 176 of the delayed items. A first poll reads recent issues even if they were created hours earlier. These ages alone cannot measure network latency or determine how many rows Spark discarded. Of the 1,019 publications, 124 carried the label \C{general}. This category can overlap the delayed subset.
+
+\sub{Four activity alerts in the recorded replay}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{18mm}Yrrrr@{}}
+\tabtop
+\thd{UTC} & \thd{Technology} & \thd{Events} & \thd{Providers} & \thd{Prior windows} & \thd{Score} \Trow
+17:21 & Machine learning & 18 & 2 & 17 & 7.0000 \Trow
+17:30 & Python & 17 & 2 & 6 & Unscored \Trow
+17:33 & Machine learning & 17 & 3 & 20 & 4.3842 \Trow
+17:33 & Python & 31 & 2 & 6 & Unscored \tabend
+\end{tabularx}\par}
+All four alerts led to human review. The project join separately yielded eight Rust and two Go pairs. None had a PyPI release anchor. The controlled release example in Chapter 14 is excluded from these results.
+\src{First-seen order under \C{output/}\quad \C{devsignal-snapshot.json}, \C{devsignal-refresh.json}, \C{latest.json}. Counts cover the supplied captures on 24 December 2026. Decisions and matches use \C{phase1-replay.json}.}
+
+% 17 | Practical guide
+\startpage{17}{Evidence and verification}{Running and testing the pipeline}
+{Start with the collector in isolation to see the JSON contract. Then use the Compose services to examine stateful processing and follow a decision back to its evidence.}
+
+\sub{Run a standalone Java snapshot}
+Use JDK 17 or later, Maven 3.9 or later and Python 3. Run the following commands from the repository root in Bash or PowerShell 7.4 or later. The capture contacts live services, so its contents will differ from the recorded replay.
+
+\begin{lstlisting}
+mvn -f ingestion/pom.xml verify
+java -jar ingestion/target/collector.jar --snapshot > ingestion/target/snapshot.json
+python tools/report.py ingestion/target/snapshot.json
+\end{lstlisting}
+Maven runs the tests and packages dependencies with the collector entry point. Open \C{output/devsignal.html} to inspect the snapshot. The chart covers recent captured activity, including open windows. SQL activity rows cover finalized classified windows, so their totals can differ.
+
+\sub{Inspect the streaming system}
+Use Docker Compose and GNU Make from the repository root in Ubuntu on WSL. The initial build needs access to package and image repositories.
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{63mm}Y@{}}
+\tabtop
+\thd{Command} & \thd{Observation to check} \Trow
+\C{make test} & Builds the images, runs worker tests and exercises real Spark operations including an out-of-order join. \Trow
+\C{make up} then \C{make health} & Starts the broker and database, initializes topics, then starts applications. Check service status and lag. \Trow
+\C{make read TOPIC=data.cleaned} & Look for \C{event_id}, \C{raw_partition} and \C{raw_offset}. Stop the console consumer with Ctrl+C. \Trow
+\C{make quality} and \C{make data} & Compare quality offsets, watermarks and finalized totals. Recent data may still be waiting for a window to close. \Trow
+\C{make trends}, \C{make matches} and \C{make anomalies} & Inspect growth denominators, elapsed time between project events and the detector's scoring status. \Trow
+\C{make investigations} and \C{make decisions} & Compare evidence counts, forecast status, review flags and recommendations by alert ID. \Trow
+\C{make down} & Stops services and keeps the named data volumes. \tabend
+\end{tabularx}\par}
+\src{Run instructions\quad \C{README.md} and \C{Makefile}. If WSL cannot reach the APIs, \C{make collect-host} uses Windows Java for one snapshot and queues it in the running collector. Respect provider wait intervals.}
+
+
+% 18 | What the tests establish
+\startpage{18}{Evidence and verification}{Engineering limits and next steps}
+{The replay establishes that a captured event can be traced to a decision. Production readiness depends on additional evidence about loss, recovery, capacity and the usefulness of the alerts.}
+
+\sub{What the existing tests establish}
+The saved collector build reports 11 passing JUnit tests. They cover API parsing, rate limits, classification, stable identity and outbox persistence across restarts. The saved worker run reports eight passing Python tests. The Spark checks also passed, including duplicate events, a UTC boundary, a constant baseline and two micro-batches in which the issue arrived before its release.
+
+\sub{How to recognize a replay}
+For a classified window, \C{publish} inserts a PostgreSQL row keyed by topic, start and width. If the row exists, it reloads the stored feature. It republishes compatible version 3 features and skips older schemas on this path. This preserves the original finalized facts while a downstream Kafka consumer may see the same logical output again.
+
+{\tbl\begin{tabularx}{\linewidth}{@{}L{53mm}Y@{}}
+\tabtop
+\thd{Record class} & \thd{Identity to check for a repeat} \Trow
+Captured publication & Provider-prefixed \C{event_id}. \Trow
+Quality notice & Raw topic, partition and offset. Two messages for the same publication can have distinct offsets. \Trow
+Activity or project feature & \C{feature_id} identifying the window or project pair. \Trow
+Investigation and worker result & Alert \C{event_id}, plus the agent name when separating multiple results for that alert. \tabend
+\end{tabularx}\par}
+
+\sub{Three priorities before a larger deployment}
+\strong{1\enspace Test recovery under failure.} Stop a test producer between acknowledgement and its database update. Restart it and compare distinct IDs at every destination. Repeat after a PostgreSQL commit and before publication. Measure repeat messages separately from duplicate business records.
+
+\strong{2\enspace Measure capacity.} Track pending outbox age, state size, batch duration and consumer lag. Exact ID sets grow with the number of events. A high-volume topic can overload one partition. Bound the driver work before increasing input limits.
+
+\strong{3\enspace Protect stored evidence.} Define retention and restore procedures for SQLite, checkpoints and Parquet. Test a multi-broker setup with replication. Evaluate review outcomes on labeled cases before treating an alert as a reliable incident indicator.
+\src{Test evidence\quad \C{output/check-build-collector.log}, \C{output/phase1-tests.log} and \C{spark/test_analytics.py}. The priorities above are proposed checks for a future deployment.}
+
+% 19 | Sources
+\startpage{19}{Reference}{Source guide and technical references}
+{Use the file map to locate the implementation. The numbered references link to the language and framework documentation that explains its behavior.}
+\label{refs}\label{last}
+\sub{Where to look in the repository}
+{\tbl\begin{tabularx}{\linewidth}{@{}L{43mm}Y@{}}
+\tabtop
+\thd{Question} & \thd{Path and entry point} \Trow
+Where does Java start? & \C{ingestion/src/main/java/devsignal/Collector.java} contains \C{main}, \C{schedulePoll} and \C{deliver}. The other collector classes share this directory. \Trow
+How are JARs built? & \C{ingestion/pom.xml} and \C{ingestion/Dockerfile} build the runnable collector. \C{spark/Dockerfile} compiles the normalizer against the Spark runtime JARs and adds the Kafka connector. \Trow
+Where does validation run? & \C{spark/java/src/main/java/devsignal/Normalize.java} defines all three Java streaming queries and the clean publisher. \Trow
+Where are results made? & \C{spark/analytics.py} defines the streams and SQL tables. \C{spark/detection.py} scores activity and \C{spark/projects.py} matches different providers. \Trow
+Who makes the decision? & \C{agents/worker.py} moves records between stages. \C{agents/forecast.py} estimates counts and \C{agents/review.py} applies the policy. \tabend
+\end{tabularx}\par}
+
+\sub{Official documentation}
+\newcommand{\manual}[4]{\par\noindent\begin{minipage}[t]{.065\linewidth}\hi{[#1]}\end{minipage}%
+ \begin{minipage}[t]{.93\linewidth}\raggedright\href{#2}{\strong{#3}}\par
+ {\sffamily\color{muted}\fontsize{10.4}{13.3}\selectfont #4\par}\end{minipage}\par}
+\manual{1}{https://docs.oracle.com/en/java/javase/17/language/records.html}
+ {Oracle\enspace / \enspace Java 17 record classes}
+ {The generated constructor, component accessors, equality and final fields.}
+\manual{2}{https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html}
+ {Oracle\enspace / \enspace ScheduledExecutorService}
+ {How one-time scheduling differs from fixed-rate and fixed-delay execution.}
+\manual{3}{https://kafka.apache.org/41/configuration/producer-configs/}
+ {Apache Kafka 4.1\enspace / \enspace Producer configuration}
+ {Acknowledgements, retries, timeouts and idempotent sends.}
+\manual{4}{https://spark.apache.org/docs/4.0.1/sql-programming-guide.html}
+ {Apache Spark 4.0.1\enspace / \enspace Spark SQL guide}
+ {Shared execution of SQL, DataFrames and Datasets across language interfaces.}
+\manual{5}{https://spark.apache.org/docs/4.0.1/streaming/apis-on-dataframes-and-datasets.html}
+ {Apache Spark 4.0.1\enspace / \enspace Structured Streaming programming guide}
+ {Event time, watermarks, stateful joins, deduplication, output modes and batch callbacks.}
+\manual{6}{https://spark.apache.org/docs/4.0.1/cluster-overview.html}
+ {Apache Spark 4.0.1\enspace / \enspace Cluster mode overview}
+ {Driver, executor, task and application terminology.}
+
+\src{All examples use the DevSignal configuration examined for this report. The replay files are local evidence. The linked manuals describe platform behavior.}
+
+\end{document}
