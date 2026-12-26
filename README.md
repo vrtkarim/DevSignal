@@ -123,6 +123,49 @@ If the collector logs API connection errors, check WSL internet access. For a pr
 
 Kafka binds to the WSL host on `127.0.0.1:29092`. Compose services use `kafka:19092`. PostgreSQL uses development credentials on the Compose network.
 
+## Historical data and forecast evaluation
+
+To reproduce the repository benchmark with the bundled seven-day sample, run
+`make evaluate HISTORY_DIR=examples/cpython-week`. The evaluation needs the agent image
+and Docker. It runs without starting Kafka, Spark or PostgreSQL. For a fresh sample, run:
+
+```sh
+make history HISTORY_REPO=python/cpython HISTORY_DAYS=7
+make evaluate
+```
+
+`tools/history.py` paginates the public [GitHub issues API](https://docs.github.com/en/rest/issues/issues#list-repository-issues)
+in descending creation order. Each item is a new issue or pull request. The snapshot stores
+only numeric item identity, creation time, kind and dataset provenance. It covers whole UTC days,
+ending at midnight today or at `HISTORY_END=YYYY-MM-DD` (exclusive). The default path is
+`output/history/github.json`. The tool stops on low quota, invalid pages or a page cap reached
+before the start. Run `python3 tools/history.py --help` to change the cap. The last complete
+snapshot remains intact on failure. Pagination is a point-in-time sample of public items.
+
+The backfill stays outside the live outbox, Kafka and production activity tables. The offline
+target is new issues and pull requests per hour for **one repository**. Live forecasts instead
+cover all tracked providers for a technology. Do not use these errors to claim live accuracy.
+
+Both paths share feature construction, standardization, Poisson regression, a chronological
+holdout and a persistence baseline. Offline evaluation assigns zero to three-minute intervals
+without creations within the captured range. Each test hour uses the preceding observable
+hour of counts with a 33-minute gap. The newest 20% of complete hourly examples (at least
+six) are held out. Training labels stop before the first test input cutoff. Later predictions
+can use already observed test-period counts, but the fitted model stays fixed. Insufficient
+training data returns `insufficient_history` without error estimates.
+
+The bundled sample covers 19–25 December 2026 UTC, with 135 issues and 440 pull requests
+from CPython. It yielded 132 training hours and 33 test hours. Lower error is better.
+
+| Estimator | Mean absolute error (events/hour) | Root mean squared error (events/hour) |
+| --- | ---: | ---: |
+| Poisson regression | 2.653 | 3.340 |
+| Last observable hour | 3.515 | 4.526 |
+
+Each successful evaluation replaces `output/evaluation/github.json` with the summary,
+input cutoffs, predictions and actual counts. Grafana shows the last scored run's errors
+on the Decisions dashboard after the next scrape. An unscored run clears those readings.
+
 ## Monitoring
 
 Run `make build` once after upgrading, then `make up` and `make monitoring-check` from WSL.

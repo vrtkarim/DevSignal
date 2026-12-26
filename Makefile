@@ -3,6 +3,7 @@ TOPIC ?= data.cleaned
 HISTORY_REPO ?= python/cpython
 HISTORY_DAYS ?= 7
 HISTORY_END ?=
+HISTORY_DIR ?= output/history
 .PHONY: history evaluate
 export TOPIC
 
@@ -127,15 +128,15 @@ test: build
 	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/spark:/checks:ro" pyspark /checks/test_analytics.py
 
 history:
-	python3 tools/history.py --repo "$(HISTORY_REPO)" --days "$(HISTORY_DAYS)" $(if $(HISTORY_END),--end "$(HISTORY_END)")
+	python3 tools/history.py --repo "$(HISTORY_REPO)" --days "$(HISTORY_DAYS)" $(if $(HISTORY_END),--end "$(HISTORY_END)") -o "$(HISTORY_DIR)/github.json"
 
 evaluate: agents-image
-	@test -s output/history/github.json || { echo "Run make history first"; exit 1; }
+	@test -s "$(HISTORY_DIR)/github.json" || { echo "Run make history or use HISTORY_DIR=examples/cpython-week"; exit 1; }
 	@mkdir -p output/evaluation
 	@set -eu; result=$$(mktemp output/evaluation/result.XXXXXX); \
 		trap 'rm -f "$$result"' EXIT; \
 		$(COMPOSE) run -T --rm --no-deps -v "$(CURDIR)/agents:/app:ro" \
-			-v "$(CURDIR)/output/history:/history:ro" --entrypoint python \
+			-v "$(abspath $(HISTORY_DIR)):/history:ro" --entrypoint python \
 			observer /app/evaluate.py /history/github.json > "$$result"; \
 		python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("predictions",None); print(json.dumps(d,indent=2))' "$$result"; \
 		mv "$$result" output/evaluation/github.json
