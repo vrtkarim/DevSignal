@@ -1,0 +1,48 @@
+{
+  "uid": "devsignal-streaming",
+  "title": "DevSignal / Streaming overview",
+  "description": "Watch Kafka, batch execution and database health. Recovery after a restart can temporarily extend batch duration.",
+  "tags": [
+    "devsignal"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "links": [
+    {
+      "type": "link",
+      "title": "Ingestion and data quality",
+      "url": "/d/devsignal-quality",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Agent execution",
+      "url": "/d/devsignal-agents",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Decision quality",
+      "url": "/d/devsignal-decisions",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {"id":1,"title":"Scrape targets up","description":"All provisioned services and exporters. Expect 12 healthy targets.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"sum(up)","instant":true,"range":false,"legendFormat":"Scrape targets up","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":2,"title":"Kafka brokers","description":"One local KRaft broker.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":6,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"green"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"kafka_brokers","instant":true,"range":false,"legendFormat":"Kafka brokers","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":3,"title":"Postgres available","description":"Database connectivity from the Postgres exporter.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"bool_yes_no","noValue":"—","color":{"mode":"fixed","fixedColor":"purple"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"pg_up","instant":true,"range":false,"legendFormat":"Postgres available","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":4,"title":"Open alerts","description":"Rules in the firing state. Check Prometheus Alerts for details.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":18,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"orange"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"count(ALERTS{alertstate=\"firing\"}) or vector(0)","instant":true,"range":false,"legendFormat":"Open alerts","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":5,"title":"Throughput by Kafka topic","description":"Approximate writes per second from five-minute end offset changes.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"ops","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (topic) (clamp_min(delta(kafka_topic_partition_current_offset[5m]), 0)) / 300","instant":false,"range":true,"legendFormat":"{{topic}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":6,"title":"Unconsumed messages","description":"Committed offset lag of the five agent groups. Spark uses separate checkpoints.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (consumergroup) (clamp_min(kafka_consumergroup_lag, 0))","instant":false,"range":true,"legendFormat":"{{consumergroup}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":7,"title":"Last active Spark batch","description":"Compare processing time against the ten-second trigger interval.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_stream_last_batch_duration_seconds","instant":false,"range":true,"legendFormat":"{{stream}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":8,"title":"Watermark age","description":"Elapsed wall time since the last reported event-time watermark. Idle feeds can hold it back.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"time() - devsignal_stream_watermark_timestamp_seconds","instant":false,"range":true,"legendFormat":"{{stream}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":9,"title":"Spark storage memory","description":"Executor storage memory including the local driver, excluding total JVM heap.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"bytes","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (instance) (metrics_executor_memoryUsed_bytes)","instant":false,"range":true,"legendFormat":"{{instance}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":10,"title":"PostgreSQL connections","description":"Sessions on the DevSignal database.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum(pg_stat_database_numbackends{datname=\"devsignal\"})","instant":false,"range":true,"legendFormat":"Connections","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]}
+  ]
+}

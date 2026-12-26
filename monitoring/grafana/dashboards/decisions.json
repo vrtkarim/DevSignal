@@ -1,0 +1,46 @@
+{
+  "uid": "devsignal-decisions",
+  "title": "DevSignal / Decision quality",
+  "description": "Review evidence coverage, policy outcomes and forecast availability. These indicators cannot establish accuracy without labeled outcomes.",
+  "tags": [
+    "devsignal"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "links": [
+    {
+      "type": "link",
+      "title": "Streaming overview",
+      "url": "/d/devsignal-streaming",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Ingestion and data quality",
+      "url": "/d/devsignal-quality",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Agent execution",
+      "url": "/d/devsignal-agents",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {"id":1,"title":"Decisions · 24 h","description":"Published decisions for requests opened in the past day.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_decisions_24h","instant":true,"range":false,"legendFormat":"Decisions · 24 h","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":2,"title":"Evidence coverage","description":"Share with verified source coverage and no missing references.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":6,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"percentunit","noValue":"—","color":{"mode":"fixed","fixedColor":"green"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_decisions_supported_24h / (devsignal_decisions_24h > 0)","instant":true,"range":false,"legendFormat":"Evidence coverage","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":3,"title":"Ready forecasts","description":"Numeric forecasts on recent or pending requests.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"purple"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_forecasts_ready_24h","instant":true,"range":false,"legendFormat":"Ready forecasts","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":4,"title":"Human review · 24 h","description":"Recommendations awaiting human judgment when issued.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":18,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"orange"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"sum(devsignal_outcomes_24h{action=\"human_review\"}) or (0 * devsignal_decisions_24h)","instant":true,"range":false,"legendFormat":"Human review · 24 h","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":5,"title":"Recommendations · 24 h","description":"Counts per recommendation over the rolling day.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (action) (devsignal_outcomes_24h)","instant":false,"range":true,"legendFormat":"{{action}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":6,"title":"Confidence levels · 24 h","description":"Policy levels are ordinal, not calibrated probabilities.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (confidence) (devsignal_outcomes_24h)","instant":false,"range":true,"legendFormat":"Level {{confidence}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":7,"title":"Requests still pending","description":"Age-independent number of queued and in-flight requests.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_investigations_pending","instant":false,"range":true,"legendFormat":"Pending","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":8,"title":"Verified evidence · 24 h","description":"Decisions with complete source coverage and positive verified evidence.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_decisions_supported_24h","instant":false,"range":true,"legendFormat":"Supported","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]}
+  ]
+}

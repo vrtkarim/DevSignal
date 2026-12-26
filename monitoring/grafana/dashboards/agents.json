@@ -1,0 +1,48 @@
+{
+  "uid": "devsignal-agents",
+  "title": "DevSignal / Agent execution",
+  "description": "Follow the five Kafka workers from observation to decision. Repeated deliveries can invoke a handler more than once.",
+  "tags": [
+    "devsignal"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "links": [
+    {
+      "type": "link",
+      "title": "Streaming overview",
+      "url": "/d/devsignal-streaming",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Ingestion and data quality",
+      "url": "/d/devsignal-quality",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Decision quality",
+      "url": "/d/devsignal-decisions",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {"id":1,"title":"Workers online","description":"Expected worker count is five.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"sum(up{job=\"agents\"})","instant":true,"range":false,"legendFormat":"Workers online","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":2,"title":"Pending investigations","description":"Requests without a published decision, including older requests.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":6,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"green"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_investigations_pending","instant":true,"range":false,"legendFormat":"Pending investigations","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":3,"title":"Pipeline query healthy","description":"Read-only SQL aggregate collection.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"bool_yes_no","noValue":"—","color":{"mode":"fixed","fixedColor":"purple"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_metrics_db_up","instant":true,"range":false,"legendFormat":"Pipeline query healthy","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":4,"title":"Investigation P95 · 24 h","description":"95th percentile elapsed time from request to decision publication.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":18,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"s","noValue":"—","color":{"mode":"fixed","fixedColor":"orange"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_investigation_p95_seconds_24h","instant":true,"range":false,"legendFormat":"Investigation P95 · 24 h","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":5,"title":"Worker availability","description":"One means reachable, zero means the last scrape failed.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"up{job=\"agents\"}","instant":false,"range":true,"legendFormat":"{{role}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":6,"title":"Messages handled since start","description":"Includes idempotent retries. Unrelated upstream records are skipped.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_agent_messages_total{outcome=\"handled\"}","instant":false,"range":true,"legendFormat":"{{role}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":7,"title":"Handler P95 · 15 min","description":"Handler duration excludes Kafka idle time. Empty during quiet periods.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"histogram_quantile(0.95, sum by (le,role) (rate(devsignal_agent_duration_seconds_bucket[15m])))","instant":false,"range":true,"legendFormat":"{{role}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":8,"title":"Tool calls since start","description":"Actual invocations including retries. Reused features are excluded.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (tool) (devsignal_tool_calls_total)","instant":false,"range":true,"legendFormat":"{{tool}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":9,"title":"Invalid and failed messages","description":"Per-process counters. A crash between scrapes may only show up as a restart.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_agent_messages_total{outcome!=\"handled\"}","instant":false,"range":true,"legendFormat":"{{role}} · {{outcome}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":10,"title":"Worker process restarts","description":"Changes in worker process start time over the last hour.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"changes(process_start_time_seconds{job=\"agents\"}[1h])","instant":false,"range":true,"legendFormat":"{{role}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]}
+  ]
+}

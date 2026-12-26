@@ -3,7 +3,7 @@ TOPIC ?= data.cleaned
 export TOPIC
 
 WORKERS := observer investigator analytics critic decision
-MONITORING := pipeline-exporter kafka-exporter postgres-exporter prometheus
+MONITORING := pipeline-exporter kafka-exporter postgres-exporter prometheus grafana
 .PHONY: monitoring
 .PHONY: check build up ps logs read data investigations decisions health collect-host archive test down collector-image spark-image agents-image
 .PHONY: trends matches anomalies quality

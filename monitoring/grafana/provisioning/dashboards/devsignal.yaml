@@ -1,0 +1,10 @@
+apiVersion: 1
+providers:
+  - name: DevSignal
+    orgId: 1
+    folder: DevSignal
+    type: file
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/devsignal

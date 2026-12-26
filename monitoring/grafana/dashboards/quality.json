@@ -1,0 +1,48 @@
+{
+  "uid": "devsignal-quality",
+  "title": "DevSignal / Ingestion and data quality",
+  "description": "Separate provider outages, queue pressure, rejected records and watermark drops.",
+  "tags": [
+    "devsignal"
+  ],
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "links": [
+    {
+      "type": "link",
+      "title": "Streaming overview",
+      "url": "/d/devsignal-streaming",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Agent execution",
+      "url": "/d/devsignal-agents",
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Decision quality",
+      "url": "/d/devsignal-decisions",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {"id":1,"title":"Queued for delivery","description":"SQLite rows without a Kafka acknowledgement.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"blue"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_outbox_pending","instant":true,"range":false,"legendFormat":"Queued for delivery","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":2,"title":"Published since start","description":"Acknowledged collector messages in this process.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":6,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"green"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_delivered_total","instant":true,"range":false,"legendFormat":"Published since start","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":3,"title":"Delivery errors","description":"Failed delivery attempts in this process.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"purple"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"devsignal_delivery_errors_total","instant":true,"range":false,"legendFormat":"Delivery errors","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":4,"title":"Watermark drops · 1 h","description":"Operator rows dropped, including overlaps. This is not a distinct event count.","type":"stat","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":18,"y":0,"w":6,"h":4},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"fixed","fixedColor":"orange"}},"overrides":[]},"options":{"reduceOptions":{"calcs":["lastNotNull"],"values":false},"colorMode":"value","graphMode":"none"},"targets":[{"refId":"A","expr":"sum(devsignal_stream_dropped_rows_1h)","instant":true,"range":false,"legendFormat":"Watermark drops · 1 h","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":5,"title":"New records by feed","description":"Estimated new outbox records in the last five minutes.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (source) (increase(devsignal_queued_total[5m]))","instant":false,"range":true,"legendFormat":"{{source}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":6,"title":"Time since poll started","description":"Compare with feed intervals. A poll can finish unsuccessfully.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":4,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"s","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"time() - (devsignal_last_poll_timestamp_seconds > 0)","instant":false,"range":true,"legendFormat":"{{source}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":7,"title":"HTTP and network failures","description":"Request errors in the last 15 minutes, including partial feed responses.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"increase(devsignal_http_errors_total[15m])","instant":false,"range":true,"legendFormat":"{{source}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":8,"title":"Quality messages","description":"Estimated Kafka messages added in 15 minutes. A late notice need not cause a drop.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":12,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"sum by (topic) (clamp_min(delta(kafka_topic_partition_current_offset{topic=~\"data[.](late|deadletter)\"}[15m]),0))","instant":false,"range":true,"legendFormat":"{{topic}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":9,"title":"Spark input rows · 1 h","description":"Input per query. Do not add counts across queries.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":0,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_stream_input_rows_1h","instant":false,"range":true,"legendFormat":"{{stream}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]},
+    {"id":10,"title":"State rows dropped · 1 h","description":"Watermark drops per query, including multiple windows per late event.","type":"timeseries","datasource":{"type":"prometheus","uid":"devsignal-prom"},"gridPos":{"x":12,"y":20,"w":12,"h":8},"fieldConfig":{"defaults":{"unit":"short","noValue":"—","color":{"mode":"palette-classic"},"custom":{"fillOpacity":9,"lineWidth":2,"showPoints":"never"}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom","showLegend":true},"tooltip":{"mode":"multi","sort":"desc"}},"targets":[{"refId":"A","expr":"devsignal_stream_dropped_rows_1h","instant":false,"range":true,"legendFormat":"{{stream}}","datasource":{"type":"prometheus","uid":"devsignal-prom"}}]}
+  ]
+}
