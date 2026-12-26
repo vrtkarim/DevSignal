@@ -3,6 +3,8 @@ TOPIC ?= data.cleaned
 export TOPIC
 
 WORKERS := observer investigator analytics critic decision
+MONITORING := pipeline-exporter kafka-exporter postgres-exporter prometheus
+.PHONY: monitoring
 .PHONY: check build up ps logs read data investigations decisions health collect-host archive test down collector-image spark-image agents-image
 .PHONY: trends matches anomalies quality
 SQL = $(COMPOSE) exec -T postgres psql -X -P pager=off -U devsignal -d devsignal -v ON_ERROR_STOP=1
@@ -26,12 +28,16 @@ up: check collector-image spark-image agents-image
 	$(COMPOSE) up -d --wait kafka postgres
 	$(COMPOSE) run --rm --no-deps kafka-init
 	$(COMPOSE) up -d --no-deps --no-build --pull never collector java-spark pyspark $(WORKERS)
+	$(COMPOSE) up -d $(MONITORING)
+
+monitoring: check agents-image
+	$(COMPOSE) up -d $(MONITORING)
 
 ps:
 	$(COMPOSE) ps -a
 
 logs:
-	$(COMPOSE) logs --tail=60 --follow collector java-spark pyspark $(WORKERS)
+	$(COMPOSE) logs --tail=60 --follow collector java-spark pyspark $(WORKERS) $(MONITORING)
 
 read:
 	$(COMPOSE) exec -T kafka /opt/kafka/bin/kafka-console-consumer.sh \

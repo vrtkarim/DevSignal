@@ -1,0 +1,33 @@
+groups:
+  - name: devsignal
+    rules:
+      - alert: DevSignalTargetDown
+        expr: up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Cannot scrape {{ $labels.instance }}"
+      - alert: DevSignalDatabaseUnavailable
+        expr: pg_up == 0 or devsignal_metrics_db_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Database check failed at {{ $labels.instance }}"
+      - alert: DevSignalCollectorBacklog
+        expr: devsignal_outbox_pending > 0 and on() increase(devsignal_delivered_total[5m]) == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Queued events are waiting and Kafka delivery has stopped"
+      - alert: DevSignalWorkerBehind
+        expr: sum by (consumergroup) (clamp_min(kafka_consumergroup_lag, 0)) > 100
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Worker group {{ $labels.consumergroup }} is behind by over 100 records"
+      - alert: DevSignalProviderErrors
+        expr: increase(devsignal_http_errors_total[15m]) > 2
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Repeated HTTP errors from {{ $labels.source }}"

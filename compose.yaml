@@ -144,8 +144,47 @@ services:
     depends_on: *agent-dependencies
     restart: unless-stopped
 
+  pipeline-exporter:
+    image: devsignal-agents:local
+    entrypoint: ["python", "/app/metrics.py"]
+    environment: *agent-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    command: ["--kafka.server=kafka:19092", "--group.filter=^devsignal-.*", "--topic.filter=^(data|events|agents)[.].*|^decisions$"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.18.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://devsignal:devsignal-local@postgres:5432/devsignal?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    restart: unless-stopped
+
 volumes:
   kafka-data:
   collector-data:
   postgres-data:
   spark-data:
+  prometheus-data:

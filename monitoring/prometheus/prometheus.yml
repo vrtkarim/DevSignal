@@ -1,0 +1,36 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  scrape_timeout: 8s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+  - job_name: pipeline
+    static_configs:
+      - targets: ["pipeline-exporter:9101"]
+  - job_name: collector
+    static_configs:
+      - targets: ["collector:9101"]
+  - job_name: spark
+    metrics_path: /metrics/executors/prometheus
+    static_configs:
+      - targets: ["java-spark:4040", "pyspark:4040"]
+  - job_name: agents
+    static_configs:
+      - targets: ["observer:9101", "investigator:9101", "analytics:9101", "critic:9101", "decision:9101"]
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: role
+        replacement: "$1"
