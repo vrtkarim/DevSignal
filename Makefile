@@ -4,7 +4,7 @@ export TOPIC
 
 WORKERS := observer investigator analytics critic decision
 MONITORING := pipeline-exporter kafka-exporter postgres-exporter prometheus grafana
-.PHONY: monitoring
+.PHONY: monitoring monitoring-check
 .PHONY: check build up ps logs read data investigations decisions health collect-host archive test down collector-image spark-image agents-image
 .PHONY: trends matches anomalies quality
 SQL = $(COMPOSE) exec -T postgres psql -X -P pager=off -U devsignal -d devsignal -v ON_ERROR_STOP=1
@@ -32,6 +32,11 @@ up: check collector-image spark-image agents-image
 
 monitoring: check agents-image
 	$(COMPOSE) up -d $(MONITORING)
+
+monitoring-check:
+	$(COMPOSE) exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+	PROMETHEUS_PORT=$$($(COMPOSE) port prometheus 9090 | cut -d: -f2) \
+	GRAFANA_PORT=$$($(COMPOSE) port grafana 3000 | cut -d: -f2) python3 monitoring/check.py
 
 ps:
 	$(COMPOSE) ps -a

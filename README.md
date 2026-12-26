@@ -123,8 +123,37 @@ If the collector logs API connection errors, check WSL internet access. For a pr
 
 Kafka binds to the WSL host on `127.0.0.1:29092`. Compose services use `kafka:19092`. PostgreSQL uses development credentials on the Compose network.
 
+## Monitoring
+
+Run `make build` once after upgrading, then `make up` and `make monitoring-check` from WSL.
+Use `make monitoring` to start just the monitoring services alongside an existing pipeline.
+The check validates Prometheus rules, waits for the 12 scrape targets, queries the Grafana
+data source and executes every dashboard expression. Allow a few minutes on a cold start.
+
+- [Streaming](http://localhost:3000/d/devsignal-streaming) shows Kafka throughput and worker lag,
+  Spark timings, watermark age, storage memory and database health.
+- [Ingestion and quality](http://localhost:3000/d/devsignal-quality) compares per-feed requests,
+  errors, queued records, dead letters, late notices and operator drops.
+- [Agent execution](http://localhost:3000/d/devsignal-agents) covers handler latency, restarts,
+  tool invocations and outstanding work.
+- [Decision quality](http://localhost:3000/d/devsignal-decisions) covers evidence, policy levels,
+  recommendations and forecast availability. Accuracy requires independently labeled outcomes.
+
+Grafana provides anonymous read-only access on loopback. Change dashboards under
+`monitoring/grafana/dashboards`. [Prometheus](http://localhost:9090/targets) scrapes every 15 seconds
+and retains 15 days of metrics. [Alert rules](http://localhost:9090/alerts) run locally without
+external notifications. After editing the scrape configuration or rules run
+`docker compose restart prometheus`. Set `GRAFANA_PORT` or `PROMETHEUS_PORT` in `.env` for port conflicts.
+Both UIs are intended for local development. Keep the unauthenticated ports private.
+
+The worker counters reset when a process restarts. Rates need two samples and idle periods can
+leave percentiles blank. A failed worker may restart between scrapes. Use the restart panel with
+the logs. Kafka end-offset changes estimate message throughput including retries. Spark reads
+from its own checkpoints, so the lag panel covers Kafka worker groups only. A late notice can
+still be accepted and one event can generate multiple window drops.
+
 ## Project scope
 
 Kafka starts in KRaft mode with seven pipeline topics, two quality topics and three partitions each. `make test` runs the Java collector tests during the image build, Python review and forecast tests, Spark aggregations and a two-batch stream join with out-of-order arrivals. It also checks duplicate handling, time boundaries, unrelated projects, cold starts and constant baselines. `make health` lists service status, per-source classified activity in the last day, investigation completion and Kafka consumer lag. `make quality` shows recent state-store drops and the end offsets of both quality topics. Use `make read TOPIC=data.deadletter` to inspect rejected messages and `make read TOPIC=decisions` for the evidence and recommendation.
 
-This is a single-broker development stack. Long-term retention policies, high availability, calibrated decision scores and continuous monitoring dashboards remain deployment work.
+This is a single-broker development stack. Long-term retention policies, high availability and calibrated decision scores remain deployment work.
