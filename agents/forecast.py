@@ -1,7 +1,7 @@
 from datetime import timedelta, timezone
 
 from sklearn.linear_model import PoissonRegressor
-from sklearn.metrics import mean_absolute_error
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -42,6 +42,46 @@ def fit(examples):
     model = make_pipeline(StandardScaler(), PoissonRegressor(alpha=1.0, max_iter=200))
     model.fit([inputs for _, inputs, _ in examples], [count for _, _, count in examples])
     return model
+
+
+def evaluate(windows, first, lag_windows, *, include_predictions=False):
+    """One chronological split. No holdout labels enter the model or standardizer."""
+    if not MINIMUM_LAG // WINDOW <= lag_windows <= MAXIMUM_LAG // WINDOW:
+        raise ValueError("Observation lag must be between 33 and 60 minutes")
+    examples = hourly_examples(windows, lag_windows)
+    holdout_size = max(MIN_HOLDOUT_HOURS, len(examples) // 5)
+    holdout = examples[-holdout_size:]
+    # Labels used in training must already be observable at the first test origin.
+    cutoff = holdout[0][0] - lag_windows if holdout else 0
+    training = [row for row in examples[:-holdout_size] if row[0] + HOUR_WINDOWS <= cutoff]
+    active_hours = sum(count > 0 for _, _, count in training)
+    metrics = {
+        "model_version": MODEL_VERSION, "lag_minutes": lag_windows * WINDOW_MINUTES,
+        "training_hours": len(training), "holdout_hours": len(holdout),
+        "active_training_hours": active_hours,
+    }
+    if len(training) < MIN_TRAIN_HOURS or active_hours < MIN_ACTIVE_TRAIN_HOURS:
+        return {**metrics, "status": "insufficient_history", "reason": "too_few_training_hours"}
+    actual = [count for _, _, count in holdout]
+    predictions = fit(training).predict([inputs for _, inputs, _ in holdout])
+    baseline = [inputs[0] for _, inputs, _ in holdout]
+    metrics.update(
+        status="ready",
+        training_end=(first + (training[-1][0] + HOUR_WINDOWS) * WINDOW).isoformat(),
+        holdout_start=(first + holdout[0][0] * WINDOW).isoformat(),
+        holdout_end=(first + (holdout[-1][0] + HOUR_WINDOWS) * WINDOW).isoformat(),
+    )
+    for name, estimates in (("model", predictions), ("baseline", baseline)):
+        metrics[name + "_mae"] = round(float(mean_absolute_error(actual, estimates)), 3)
+        metrics[name + "_rmse"] = round(float(root_mean_squared_error(actual, estimates)), 3)
+    if include_predictions:
+        metrics["predictions"] = [
+            {"hour_start": (first + index * WINDOW).isoformat(),
+             "input_end": (first + (index - lag_windows) * WINDOW).isoformat(),
+             "actual": count, "model": round(float(prediction), 6), "baseline": previous}
+            for (index, _, count), prediction, previous in zip(holdout, predictions, baseline)
+        ]
+    return metrics
 
 
 def forecast_activity(db, topic, issued_at):
@@ -85,30 +125,15 @@ def forecast_activity(db, topic, issued_at):
     windows = [counts.get(first + index * WINDOW, EMPTY_WINDOW)
                for index in range((input_end - first) // WINDOW)]
     lag_windows = lag // WINDOW
-    examples = hourly_examples(windows, lag_windows)
-    holdout_size = max(MIN_HOLDOUT_HOURS, len(examples) // 5)
-    holdout = examples[-holdout_size:]
-    # Keep training labels within the data that was available at the first holdout issue time.
-    cutoff = holdout[0][0] - lag_windows if holdout else 0
-    training = [example for example in examples[:-holdout_size] if example[0] + HOUR_WINDOWS <= cutoff]
-    active_hours = sum(count > 0 for _, _, count in training)
-    outcome.update(training_hours=len(training), holdout_hours=len(holdout), active_training_hours=active_hours)
-    if len(training) < MIN_TRAIN_HOURS or active_hours < MIN_ACTIVE_TRAIN_HOURS:
-        return {**outcome, "reason": "too_few_training_hours"}
-
-    model = fit(training)
-    actual = [count for _, _, count in holdout]
-    model_mae = mean_absolute_error(actual, model.predict([inputs for _, inputs, _ in holdout]))
-    baseline_mae = mean_absolute_error(actual, [inputs[0] for _, inputs, _ in holdout])
-    model = fit(examples)
+    outcome.update(evaluate(windows, first, lag_windows))
+    if outcome["status"] != "ready":
+        return outcome
+    # Refit only for the future forecast after measuring both holdout errors.
+    model = fit(hourly_examples(windows, lag_windows))
     latest_features = features(windows[-HOUR_WINDOWS:])
     return {
         **outcome,
         "status": "ready",
         "expected_events": round(float(model.predict([latest_features])[0]), 2),
         "baseline_expected_events": latest_features[0],
-        "model_mae": round(float(model_mae), 3),
-        "baseline_mae": round(float(baseline_mae), 3),
-        "holdout_start": (first + holdout[0][0] * WINDOW).isoformat(),
-        "holdout_end": (first + (holdout[-1][0] + HOUR_WINDOWS) * WINDOW).isoformat(),
     }
