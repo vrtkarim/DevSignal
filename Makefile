@@ -1,5 +1,9 @@
 COMPOSE ?= docker compose
 TOPIC ?= data.cleaned
+HISTORY_REPO ?= python/cpython
+HISTORY_DAYS ?= 7
+HISTORY_END ?=
+.PHONY: history
 export TOPIC
 
 WORKERS := observer investigator analytics critic decision
@@ -116,8 +120,12 @@ archive:
 	$(COMPOSE) exec -T java-spark ls /data/lake
 
 test: build
+	python3 -m unittest discover -s tools -p 'test_*.py'
 	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/agents:/app:ro" --entrypoint python observer -m unittest -v test_agents
 	$(COMPOSE) run --rm --no-deps -v "$(CURDIR)/spark:/checks:ro" pyspark /checks/test_analytics.py
+
+history:
+	python3 tools/history.py --repo "$(HISTORY_REPO)" --days "$(HISTORY_DAYS)" $(if $(HISTORY_END),--end "$(HISTORY_END)")
 
 collect-host:
 	@mkdir -p output
